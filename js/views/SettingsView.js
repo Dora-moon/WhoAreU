@@ -95,12 +95,14 @@ export const PROVIDER_CONFIG = {
 };
 
 export class SettingsView {
-  constructor({ storyModel, audioView, cardView, userProfileModel }) {
+  constructor({ storyModel, audioView, cardView, userProfileModel, bgmPlayerView = null, companionBotModel = null }) {
     this.$ = s => document.querySelector(s);
     this.storyModel = storyModel;
     this.audioView = audioView;
     this.cardView = cardView;
     this.userProfileModel = userProfileModel;
+    this.bgmPlayerView = bgmPlayerView;
+    this.companionBotModel = companionBotModel;
 
     this.dialog = this.$('#settingsDlg') || this.$('#setDlg');
     this.sProv = this.$('#sProv');
@@ -110,6 +112,12 @@ export class SettingsView {
     this.sModel = this.$('#sModel');
     this.sModelRec = this.$('#sModelRec');
     this.sVol = this.$('#sVol');
+    this.sMythicPulse = this.$('#sMythicPulse');
+    this.sBgmEnabled = this.$('#sBgmEnabled');
+    this.sBotEnabled = this.$('#sBotEnabled');
+    this.sBotIntervention = this.$('#sBotIntervention');
+    this.sBotDance = this.$('#sBotDance');
+    this.sLowFx = this.$('#sLowFx');
     this.sSave = this.$('#sSave');
     this.sClear = this.$('#sClear');
     this.btnSettings = this.$('#btnSettings');
@@ -168,6 +176,66 @@ export class SettingsView {
         this.audioView.setVol(v);
         if (this.userProfileModel && typeof this.userProfileModel.scheduleSyncState === 'function') {
           this.userProfileModel.scheduleSyncState();
+        }
+      };
+    }
+
+    // Mythic Beat Pulse toggle (persisted independently in localStorage & settings_json)
+    if (this.sMythicPulse) {
+      this.sMythicPulse.onchange = () => {
+        const enabled = Boolean(this.sMythicPulse.checked);
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('wg_mythic_pulse', JSON.stringify(enabled));
+          }
+        } catch (_) {}
+        if (!enabled && this.cardView && typeof this.cardView._stopBeatPulse === 'function') {
+          this.cardView._stopBeatPulse();
+        }
+        if (this.userProfileModel && typeof this.userProfileModel.scheduleSyncState === 'function') {
+          this.userProfileModel.scheduleSyncState();
+        }
+      };
+    }
+
+    // Background Music widget enable/disable toggle
+    if (this.sBgmEnabled) {
+      this.sBgmEnabled.onchange = () => {
+        const enabled = Boolean(this.sBgmEnabled.checked);
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('wg_bgm_enabled', JSON.stringify(enabled));
+          }
+        } catch (_) {}
+        if (this.bgmPlayerView && typeof this.bgmPlayerView.setEnabled === 'function') {
+          this.bgmPlayerView.setEnabled(enabled);
+        }
+        if (this.userProfileModel && typeof this.userProfileModel.scheduleSyncState === 'function') {
+          this.userProfileModel.scheduleSyncState();
+        }
+      };
+    }
+
+    // Companion Bot & Low-FX toggles
+    if (this.sBotEnabled) {
+      this.sBotEnabled.onchange = () => {
+        if (this.companionBotModel) this.companionBotModel.setEnabled(Boolean(this.sBotEnabled.checked));
+      };
+    }
+    if (this.sBotIntervention) {
+      this.sBotIntervention.onchange = () => {
+        if (this.companionBotModel) this.companionBotModel.setInterventionEnabled(Boolean(this.sBotIntervention.checked));
+      };
+    }
+    if (this.sBotDance) {
+      this.sBotDance.onchange = () => {
+        if (this.companionBotModel) this.companionBotModel.setDanceEnabled(Boolean(this.sBotDance.checked));
+      };
+    }
+    if (this.sLowFx) {
+      this.sLowFx.onchange = () => {
+        if (this.userProfileModel && typeof this.userProfileModel.setLowFx === 'function') {
+          this.userProfileModel.setLowFx(Boolean(this.sLowFx.checked));
         }
       };
     }
@@ -231,6 +299,33 @@ export class SettingsView {
     if (this.sVol && this.audioView) {
       this.sVol.value = Math.round(this.audioView.vol * 100);
     }
+    this._syncAudioToggles();
+  }
+
+  _syncAudioToggles() {
+    try {
+      if (this.sMythicPulse && typeof localStorage !== 'undefined') {
+        const mp = localStorage.getItem('wg_mythic_pulse');
+        this.sMythicPulse.checked = mp == null ? true : Boolean(JSON.parse(mp));
+      }
+      if (this.sBgmEnabled && typeof localStorage !== 'undefined') {
+        const be = localStorage.getItem('wg_bgm_enabled');
+        const enabled = be == null ? true : Boolean(JSON.parse(be));
+        this.sBgmEnabled.checked = enabled;
+        if (this.bgmPlayerView && typeof this.bgmPlayerView.setEnabled === 'function') {
+          this.bgmPlayerView.setEnabled(enabled);
+        }
+      }
+      if (this.companionBotModel) {
+        const bst = this.companionBotModel.getState();
+        if (this.sBotEnabled) this.sBotEnabled.checked = bst.enabled !== false;
+        if (this.sBotIntervention) this.sBotIntervention.checked = bst.interventionEnabled !== false;
+        if (this.sBotDance) this.sBotDance.checked = bst.danceEnabled !== false;
+      }
+      if (this.sLowFx && this.userProfileModel && typeof this.userProfileModel.isLowFx === 'function') {
+        this.sLowFx.checked = this.userProfileModel.isLowFx();
+      }
+    } catch (_) {}
   }
 
   getLang() {
@@ -270,6 +365,7 @@ export class SettingsView {
     if (this.sVol && this.audioView) {
       this.sVol.value = Math.round(this.audioView.vol * 100);
     }
+    this._syncAudioToggles();
 
     this.dialog.showModal();
   }

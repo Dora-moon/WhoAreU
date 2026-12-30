@@ -60,8 +60,8 @@ export const SECRET_RECIPES = [{
             era: 'any'
         },
         dropChance: 0.001,
-        customImage: '/js/data/assets/mythic/bk.png',
-        customAudio: '/js/data/assets/mythic/bk.mp3',
+        customImage: '/assets/mythic/bk.png',
+        customAudio: '/assets/mythic/bk.mp3',
         customIntro: 'Một thực thể sẽ gay được nhà phát triển ưu ái thêm vô với mục địch chơi ngu.',
         goalObjective: 'Hoàn thành chuỗi thử thách để xác nhận tham ra ông bố đơn thân.',
         miniGames: ['dino_runner', 'green_zone_timing', 'puzzle_unlock', 'lockpick_dial']

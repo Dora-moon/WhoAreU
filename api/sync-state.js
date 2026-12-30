@@ -1,4 +1,4 @@
-import { getUserResources, updateUserResources, getUserCards } from './_db.js';
+import { getUserResources, updateUserResources, getUserCards, deleteUserCard } from './_db.js';
 
 function sanitizeApiUserId(raw) {
   if (raw == null) return '';
@@ -10,7 +10,7 @@ function sanitizeApiUserId(raw) {
 export default async function handler(req, res) {
   // CORS configuration
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
   if (req.method === 'OPTIONS') {
@@ -55,6 +55,21 @@ export default async function handler(req, res) {
       });
     }
 
+    if (req.method === 'DELETE') {
+      let body = req.body;
+      if (typeof body === 'string') {
+        try { body = body ? JSON.parse(body) : {}; } catch (e) { body = {}; }
+      }
+      body = body || {};
+      const userId = sanitizeApiUserId(req.query.userId || req.query.user_id || body.userId || body.user_id);
+      const cardId = String(req.query.cardId || req.query.card_id || body.cardId || body.card_id || '').trim();
+      if (!userId || !cardId) {
+        return res.status(400).json({ success: false, error: 'Missing userId or cardId' });
+      }
+      const delRes = await deleteUserCard(userId, cardId);
+      return res.status(200).json(delRes);
+    }
+
     if (req.method === 'POST') {
       let body = req.body;
       if (typeof body === 'string') {
@@ -66,6 +81,25 @@ export default async function handler(req, res) {
       const userId = sanitizeApiUserId(body.userId || body.user_id);
       if (!userId) {
         return res.status(400).json({ success: false, error: 'Missing or invalid userId in request body' });
+      }
+
+      // Support explicit card deletion for Sell / Trade Forge Market
+      if (body.action === 'delete_card' || body.deleteCardId) {
+        const cardId = String(body.cardId || body.card_id || body.deleteCardId || '').trim();
+        if (!cardId) {
+          return res.status(400).json({ success: false, error: 'Missing cardId for delete_card' });
+        }
+        const delRes = await deleteUserCard(userId, cardId);
+        return res.status(200).json(delRes);
+      }
+
+      if (Array.isArray(body.deletedCardIds) && body.deletedCardIds.length > 0) {
+        for (const cid of body.deletedCardIds.slice(0, 50)) {
+          const cleanCid = String(cid || '').trim();
+          if (cleanCid) {
+            await deleteUserCard(userId, cleanCid);
+          }
+        }
       }
 
       const user_name = body.user_name;

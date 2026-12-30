@@ -9,6 +9,12 @@ export class StoryView {
   constructor() {
     this.$ = s => document.querySelector(s);
     this.section = this.$('#storySec');
+    this.backdrop = this.$('#storyBackdrop');
+    this.btnMinimize = this.$('#btnMinimizeStory');
+    this.btnReopen = this.$('#btnReopenStory');
+    this.closeConfirmDlg = this.$('#storyCloseConfirmDlg');
+    this.aiErrorDlg = this.$('#aiErrorDlg');
+    this.aiErrorMsg = this.$('#aiErrorMsg');
     this.loader = this.$('#storyLoader');
     this.dialogueHeader = this.$('#storyDialogueHeader');
     this.storyBody = this.$('#storyBody');
@@ -18,6 +24,8 @@ export class StoryView {
     this.afterStory = this.$('#afterStory');
     this.modeBadge = this.$('#modeBadge');
     this.btnSkipAnim = this.$('#btnSkipAnim');
+    this.heartsBadge = this.$('#storyHearts');
+    this.heartPromptBox = this.$('#storyHeartPrompt');
 
     this.skipTyping = false;
     this.token = 0;
@@ -39,11 +47,57 @@ export class StoryView {
 
   showSection() {
     this.section.hidden = false;
-    this.section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (this.backdrop) this.backdrop.hidden = false;
+    if (this.btnReopen) this.btnReopen.hidden = true;
+    document.body.classList.add('story-overlay-open');
+    this.section.scrollTop = 0;
+  }
+
+  minimizeSection() {
+    this.section.hidden = true;
+    if (this.backdrop) this.backdrop.hidden = true;
+    if (this.btnReopen) this.btnReopen.hidden = false;
+    document.body.classList.remove('story-overlay-open');
+  }
+
+  reopenSection() {
+    this.showSection();
   }
 
   hideSection() {
     this.section.hidden = true;
+    if (this.backdrop) this.backdrop.hidden = true;
+    if (this.btnReopen) this.btnReopen.hidden = true;
+    document.body.classList.remove('story-overlay-open');
+  }
+
+  showAiErrorDialog(errorInfo = {}) {
+    if (!this.aiErrorDlg) return;
+    if (this.aiErrorMsg) {
+      const provider = errorInfo.provider ? String(errorInfo.provider).toUpperCase() : 'AI';
+      const model = errorInfo.model ? ` (${errorInfo.model})` : '';
+      const status = errorInfo.status ? ` [HTTP/Status: ${errorInfo.status}]` : '';
+      const msg = errorInfo.message || 'Unknown error';
+      this.aiErrorMsg.textContent = `${provider}${model}${status}\n${msg}`;
+    }
+    if (!this.aiErrorDlg.open) this.aiErrorDlg.showModal();
+  }
+
+  closeAiErrorDialog() {
+    if (this.aiErrorDlg && this.aiErrorDlg.open) {
+      try { this.aiErrorDlg.close(); } catch (_) { this.aiErrorDlg.removeAttribute('open'); }
+    }
+  }
+
+  showCloseConfirmDialog() {
+    if (!this.closeConfirmDlg) return;
+    if (!this.closeConfirmDlg.open) this.closeConfirmDlg.showModal();
+  }
+
+  closeConfirmDialog() {
+    if (this.closeConfirmDlg && this.closeConfirmDlg.open) {
+      try { this.closeConfirmDlg.close(); } catch (_) { this.closeConfirmDlg.removeAttribute('open'); }
+    }
   }
 
   setLoading(isLoading, loadingText = '') {
@@ -60,6 +114,83 @@ export class StoryView {
       : modeLlmText.replace('{p}', mode);
   }
 
+  renderHearts(hearts, maxHearts = 3) {
+    if (!this.heartsBadge) return;
+    const h = Math.max(0, Math.floor(Number(hearts) || 0));
+    const max = Math.max(1, Math.floor(Number(maxHearts) || 3));
+    const filled = '❤️'.repeat(Math.min(h, max));
+    const empty = '🖤'.repeat(Math.max(0, max - h));
+    this.heartsBadge.textContent = `${filled}${empty} ${h}/${max}`;
+  }
+
+  showHeartFailurePrompt({ hearts, maxHearts, isGameOver, isVi, hasPotion, potionPrice = 100, onRetry, onContinueFail, onRevivePotion, onAcceptBadEnding }) {
+    if (!this.heartPromptBox) return;
+    this.heartPromptBox.hidden = false;
+    this.heartPromptBox.replaceChildren();
+
+    const card = document.createElement('div');
+    card.className = 'heart-prompt-card' + (isGameOver ? ' is-gameover' : '');
+
+    const title = document.createElement('h3');
+    title.textContent = isGameOver
+      ? (isVi ? '💔 Nhiệm vụ thất bại (Bad Ending)' : '💔 Mission Failed (Bad Ending)')
+      : (isVi ? `💔 Mất 1 Tim! Còn ${hearts}/${maxHearts} Tim` : `💔 Lost 1 Heart! ${hearts}/${maxHearts} Hearts Left`);
+
+    const desc = document.createElement('p');
+    desc.textContent = isGameOver
+      ? (isVi
+          ? 'Bạn đã hết Tim! Dùng Bình Hồi Tim để hồi sinh và chơi tiếp, hoặc chấp nhận kết thúc bi tráng kèm Gem an ủi.'
+          : 'You are out of Hearts! Use a Heart Potion to revive and continue, or accept the Bad Ending with consolation Gems.')
+      : (isVi
+          ? 'Bạn muốn thử lại mini-game hay tiếp tục theo nhánh thất bại kịch tính?'
+          : 'Would you like to retry the mini-game or continue down the dramatic fail branch?');
+
+    const actions = document.createElement('div');
+    actions.className = 'heart-prompt-actions';
+
+    if (!isGameOver) {
+      const btnRetry = document.createElement('button');
+      btnRetry.type = 'button';
+      btnRetry.className = 'btn';
+      btnRetry.textContent = isVi ? '🔄 Thử lại Mini-Game' : '🔄 Retry Mini-Game';
+      btnRetry.onclick = () => { this.hideHeartPrompt(); onRetry && onRetry(); };
+
+      const btnCont = document.createElement('button');
+      btnCont.type = 'button';
+      btnCont.className = 'btn ghost';
+      btnCont.textContent = isVi ? '➡️ Đi tiếp nhánh thất bại' : '➡️ Continue Fail Branch';
+      btnCont.onclick = () => { this.hideHeartPrompt(); onContinueFail && onContinueFail(); };
+
+      actions.append(btnRetry, btnCont);
+    } else {
+      const btnRevive = document.createElement('button');
+      btnRevive.type = 'button';
+      btnRevive.className = 'btn';
+      btnRevive.textContent = hasPotion
+        ? (isVi ? '🧪 Dùng Bình Hồi Tim (Hồi sinh)' : '🧪 Use Heart Potion (Revive)')
+        : (isVi ? `🧪 Mua & Dùng Bình Hồi Tim (${potionPrice} 💎)` : `🧪 Buy & Use Heart Potion (${potionPrice} 💎)`);
+      btnRevive.onclick = () => { this.hideHeartPrompt(); onRevivePotion && onRevivePotion(); };
+
+      const btnBad = document.createElement('button');
+      btnBad.type = 'button';
+      btnBad.className = 'btn ghost';
+      btnBad.textContent = isVi ? '💀 Chấp nhận Bad Ending' : '💀 Accept Bad Ending';
+      btnBad.onclick = () => { this.hideHeartPrompt(); onAcceptBadEnding && onAcceptBadEnding(); };
+
+      actions.append(btnRevive, btnBad);
+    }
+
+    card.append(title, desc, actions);
+    this.heartPromptBox.append(card);
+  }
+
+  hideHeartPrompt() {
+    if (this.heartPromptBox) {
+      this.heartPromptBox.hidden = true;
+      this.heartPromptBox.replaceChildren();
+    }
+  }
+
   resetStoryView() {
     this.token++;
     if (this.dialogueHeader) this.dialogueHeader.replaceChildren();
@@ -67,6 +198,7 @@ export class StoryView {
     this.choicesBox.hidden = true;
     this.itemBox.hidden = true;
     this.afterStory.hidden = true;
+    this.hideHeartPrompt();
     this.skipTyping = false;
   }
 

@@ -353,9 +353,11 @@ export class ProfileView {
     }
   }
 
-  updateHeaderProfile(name) {
+  updateHeaderProfile(name, equippedBadge = null) {
     if (this.hdrProfileName) {
-      this.hdrProfileName.textContent = name || 'Profile';
+      const base = name || 'Profile';
+      const icon = equippedBadge && equippedBadge.icon ? `${equippedBadge.icon} ` : '';
+      this.hdrProfileName.textContent = `${icon}${base}`;
     }
   }
 

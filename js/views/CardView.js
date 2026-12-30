@@ -64,6 +64,17 @@ export class CardView {
     this._audioPriming = false;
     this._audioUnlocked = false;
 
+    // Web Audio API Beat Pulse analyser state (Mythic audio-reactive glow)
+    this._beatCtx = null;
+    this._beatAnalyser = null;
+    this._beatSource = null;
+    this._beatData = null;
+    this._beatRaf = null;
+    this._beatFallbackMode = false;
+    this._beatFallbackStart = 0;
+    this._beatSmoothed = 0;
+    this._mythicAudioNotified = false;
+
     // Confetti state
     this.cf = {
       cv: this.$('#confetti'),
@@ -132,31 +143,149 @@ export class CardView {
     audio.addEventListener('error', () => {
       if (this._audioPriming || !this._activeCustomAudioSrc) return;
       console.error('[MythicAudio] Load error (404 / wrong path?):', this._activeCustomAudioSrc, audio.error);
+      this._stopBeatPulse();
+      this._notifyMythicAudio(false);
       this._syncAudioButton();
     });
 
     audio.addEventListener('play', () => {
       if (this._audioPriming) return;
+      this._notifyMythicAudio(true);
+      this._startBeatPulse(audio);
       this._syncAudioButton();
     });
 
     audio.addEventListener('playing', () => {
       if (this._audioPriming) return;
+      this._notifyMythicAudio(true);
+      this._startBeatPulse(audio);
       this._syncAudioButton();
     });
 
     audio.addEventListener('pause', () => {
       if (this._audioPriming) return;
+      this._stopBeatPulse();
+      this._notifyMythicAudio(false);
       this._syncAudioButton();
     });
 
     audio.addEventListener('ended', () => {
       if (this._audioPriming) return;
+      this._stopBeatPulse();
+      this._notifyMythicAudio(false);
       this._syncAudioButton();
     });
 
     this._audioEl = audio;
     return audio;
+  }
+
+  isBeatPulseEnabled() {
+    try {
+      if (typeof localStorage === 'undefined') return true;
+      const v = localStorage.getItem('wg_mythic_pulse');
+      return v == null ? true : Boolean(JSON.parse(v));
+    } catch (_) {
+      return true;
+    }
+  }
+
+  _notifyMythicAudio(playing) {
+    const flag = Boolean(playing);
+    if (this._mythicAudioNotified === flag) return;
+    this._mythicAudioNotified = flag;
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try {
+        window.dispatchEvent(new CustomEvent('way:mythic-audio', { detail: { playing: flag } }));
+      } catch (_) {}
+    }
+  }
+
+  _initBeatAnalyser(audio) {
+    if (this._beatAnalyser) return true;
+    if (this._beatFallbackMode) return false;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) {
+        this._beatFallbackMode = true;
+        return false;
+      }
+      this._beatCtx = new AudioCtx();
+      this._beatAnalyser = this._beatCtx.createAnalyser();
+      this._beatAnalyser.fftSize = 128;
+      this._beatAnalyser.smoothingTimeConstant = 0.72;
+      this._beatSource = this._beatCtx.createMediaElementSource(audio);
+      this._beatSource.connect(this._beatAnalyser);
+      this._beatAnalyser.connect(this._beatCtx.destination);
+      this._beatData = new Uint8Array(this._beatAnalyser.frequencyBinCount);
+      return true;
+    } catch (err) {
+      // Fallback gracefully to gentle rhythmic pulse (e.g. CORS or unavailable Web Audio)
+      console.warn('[MythicAudio] AnalyserNode unavailable, using rhythmic fallback pulse:', err);
+      this._beatFallbackMode = true;
+      return false;
+    }
+  }
+
+  _startBeatPulse(audio) {
+    if (!audio || !this.rcard) return;
+    if (!this.isBeatPulseEnabled()) {
+      this._stopBeatPulse();
+      return;
+    }
+
+    const useAnalyser = this._initBeatAnalyser(audio);
+    if (useAnalyser && this._beatCtx && this._beatCtx.state === 'suspended') {
+      this._beatCtx.resume().catch(() => {});
+    }
+
+    if (this._beatRaf) cancelAnimationFrame(this._beatRaf);
+    this._beatFallbackStart = performance.now();
+    this.rcard.classList.add('is-audio-pulsing');
+
+    const step = (now) => {
+      if (!this._activeCustomAudio || this._activeCustomAudio.paused || this._activeCustomAudio.ended || !this.isBeatPulseEnabled()) {
+        this._stopBeatPulse();
+        return;
+      }
+
+      let raw = 0;
+      if (this._beatAnalyser && this._beatData && !this._beatFallbackMode) {
+        this._beatAnalyser.getByteFrequencyData(this._beatData);
+        // Average low-frequency/bass energy (bins 0..7)
+        let sum = 0;
+        const bins = Math.min(8, this._beatData.length);
+        for (let i = 0; i < bins; i++) sum += this._beatData[i];
+        raw = bins ? (sum / (bins * 255)) : 0;
+        // If CORS zeros out frequency data silently, fall back smoothly to rhythmic pulse
+        if (raw < 0.005) {
+          const t = (now - this._beatFallbackStart) / 1000;
+          raw = 0.25 + 0.25 * Math.sin(t * Math.PI * 2.2);
+        }
+      } else {
+        const t = (now - this._beatFallbackStart) / 1000;
+        raw = 0.28 + 0.32 * Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2.1), 2);
+      }
+
+      const clamped = Math.max(0, Math.min(1, raw * 1.15));
+      this._beatSmoothed += (clamped - this._beatSmoothed) * 0.28;
+      this.rcard.style.setProperty('--beat', this._beatSmoothed.toFixed(3));
+      this._beatRaf = requestAnimationFrame(step);
+    };
+
+    this._beatRaf = requestAnimationFrame(step);
+  }
+
+  _stopBeatPulse() {
+    if (this._beatRaf) {
+      cancelAnimationFrame(this._beatRaf);
+      this._beatRaf = null;
+    }
+    this._beatSmoothed = 0;
+    if (this.rcard) {
+      this.rcard.classList.remove('is-audio-pulsing');
+      this.rcard.style.setProperty('--beat', '0');
+    }
   }
 
   primeCustomAudio() {
@@ -195,6 +324,8 @@ export class CardView {
   }
 
   _stopCustomAudio() {
+    this._stopBeatPulse();
+    this._notifyMythicAudio(false);
     if (this._activeCustomAudio || this._audioEl) {
       const target = this._activeCustomAudio || this._audioEl;
       try {
@@ -903,307 +1034,458 @@ export class CardView {
     ctx.closePath();
   }
 
-  drawCover(ctx, img, x, y, w, h) {
+  drawCover(ctx, img, x, y, w, h, focusY = 0.2) {
     const s = Math.max(w / img.width, h / img.height);
     const sw = w / s;
     const sh = h / s;
-    ctx.drawImage(img, (img.width - sw) / 2, 0, sw, Math.min(sh, img.height), x, y, w, h);
+    const sx = Math.max(0, (img.width - sw) / 2);
+    const maxSy = Math.max(0, img.height - sh);
+    const sy = Math.min(maxSy, Math.max(0, maxSy * focusY));
+    ctx.drawImage(img, sx, sy, sw, Math.min(sh, img.height), x, y, w, h);
+  }
+
+  _formatSafeLifespan(card, t, isVi) {
+    if (!card || card.birth == null || card.birth === 'null' || card.birth === '') {
+      return isVi ? 'Thời đại: Bí ẩn' : 'Era: Mystery';
+    }
+    const death = card.death && card.death !== 'null' ? card.death : t('present');
+    return `${card.birth} – ${death}`;
+  }
+
+  _getCardSerial(card) {
+    const raw = String((card && (card.id || card.name)) || 'WAY');
+    let h = 0;
+    for (let i = 0; i < raw.length; i++) {
+      h = (h * 31 + raw.charCodeAt(i)) % 999;
+    }
+    const num = String((h || 1)).padStart(3, '0');
+    return `#WAY-${num}`;
+  }
+
+  _getStylizedRarity(card) {
+    const tier = String((card && card.tier) || 'common').toLowerCase();
+    const isLimit = Boolean(card && (card.isLimitCard || card.isSecretRecipe || tier === 'myth' || String(card.rarity || '').toUpperCase() === 'MYTHIC'));
+    if (isLimit) return '★ MYTHIC ★';
+    if (tier === 'rare') return '★ RARE ★';
+    if (tier === 'mid') return '★ CLASSIFIED ★';
+    return '★ COMMON ★';
+  }
+
+  _drawPill(ctx, text, x, y, h, opts = {}) {
+    ctx.save();
+    ctx.font = opts.font || '600 18px "Be Vietnam Pro", sans-serif';
+    const padX = opts.padX ?? 16;
+    const w = ctx.measureText(text).width + padX * 2;
+    ctx.fillStyle = opts.bg || 'rgba(255, 215, 0, 0.14)';
+    ctx.strokeStyle = opts.border || 'rgba(212, 175, 55, 0.65)';
+    ctx.lineWidth = opts.lineWidth ?? 1.5;
+    this.roundRect(ctx, x, y, w, h, h / 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = opts.color || '#f5e6b3';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + w / 2, y + h / 2 + 1);
+    ctx.restore();
+    return w;
   }
 
   drawAvatar(ctx, name, x, y, w, h) {
-    const hu = this.hueOf(name);
+    const hu = this.hueOf(name || 'WAY');
     const gr = ctx.createLinearGradient(x, y, x + w, y + h);
-    gr.addColorStop(0, `hsl(${hu}, 65%, 42%)`);
-    gr.addColorStop(1, `hsl(${(hu + 50) % 360}, 65%, 22%)`);
+    gr.addColorStop(0, `hsl(${hu}, 55%, 36%)`);
+    gr.addColorStop(1, `hsl(${(hu + 45) % 360}, 55%, 18%)`);
     ctx.fillStyle = gr;
     ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
     ctx.textAlign = 'center';
-    ctx.font = `900 ${Math.min(w, h) * 0.33}px Orbitron, Georgia, serif`;
-    ctx.fillText(this.initials(name), x + w / 2, y + h / 2 + Math.min(w, h) * 0.12);
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${Math.min(w, h) * 0.3}px "Playfair Display", "Be Vietnam Pro", Georgia, serif`;
+    ctx.fillText(this.initials(name || 'WAY'), x + w / 2, y + h / 2);
   }
 
-  drawPaper(cv, entry, story, card, img, lang, profileModel) {
+  drawPaper(cv, entry, story, card, img, lang, profileModel, logoImg = null) {
     const t = k => profileModel.t(k);
+    const isVi = lang === 'vi';
     const Wd = 1080;
-    const H = 1500;
+    const H = 1520;
     cv.width = Wd;
     cv.height = H;
     const g = cv.getContext('2d');
+    g.textBaseline = 'alphabetic';
 
-    // Weathered paper background
-    g.fillStyle = '#f1e6c8';
+    // Warm antique parchment background
+    g.fillStyle = '#f4ebd4';
     g.fillRect(0, 0, Wd, H);
-
-    const gr = g.createRadialGradient(Wd / 2, H / 2, H * 0.3, Wd / 2, H / 2, H * 0.78);
-    gr.addColorStop(0, 'rgba(255, 248, 225, 0)');
-    gr.addColorStop(1, 'rgba(120, 80, 30, 0.38)');
+    const gr = g.createRadialGradient(Wd / 2, H / 2, H * 0.25, Wd / 2, H / 2, H * 0.78);
+    gr.addColorStop(0, 'rgba(255, 250, 232, 0.15)');
+    gr.addColorStop(1, 'rgba(130, 92, 42, 0.28)');
     g.fillStyle = gr;
     g.fillRect(0, 0, Wd, H);
 
-    // Procedural grain
-    for (let i = 0; i < 2800; i++) {
-      g.fillStyle = `rgba(90,60,20,${Math.random() * 0.07})`;
+    // Subtle paper grain
+    for (let i = 0; i < 1800; i++) {
+      g.fillStyle = `rgba(90,60,20,${Math.random() * 0.045})`;
       g.fillRect(Math.random() * Wd, Math.random() * H, Math.random() * 2 + 0.5, Math.random() * 2 + 0.5);
     }
 
-    const ink = '#1d1710';
+    const ink = '#1f1810';
+    const mutedInk = '#5a4a36';
+    const goldInk = '#8b6914';
+    const margin = 64;
     g.fillStyle = ink;
     g.strokeStyle = ink;
 
-    // Double border
-    g.lineWidth = 6;
-    g.strokeRect(30, 30, Wd - 60, H - 60);
+    // Generous double editorial frame
+    g.lineWidth = 5;
+    g.strokeRect(32, 32, Wd - 64, H - 64);
     g.lineWidth = 1.5;
-    g.strokeRect(42, 42, Wd - 84, H - 84);
+    g.strokeRect(46, 46, Wd - 92, H - 92);
 
     // Masthead
     g.textAlign = 'center';
-    g.font = '900 90px "Playfair Display", Georgia, serif';
-    g.fillText(t('paperName'), Wd / 2, 150);
+    g.font = '800 58px "Playfair Display", "Merriweather", "Be Vietnam Pro", Georgia, serif';
+    g.fillText(isVi ? 'BÁO THỜI KHÔNG — WAY' : 'THE TEMPORAL TIMES — WAY', Wd / 2, 128);
 
-    g.lineWidth = 3;
+    g.lineWidth = 2.5;
     g.beginPath();
-    g.moveTo(60, 172);
-    g.lineTo(Wd - 60, 172);
+    g.moveTo(margin, 150);
+    g.lineTo(Wd - margin, 150);
     g.stroke();
-
     g.lineWidth = 1;
     g.beginPath();
-    g.moveTo(60, 180);
-    g.lineTo(Wd - 60, 180);
+    g.moveTo(margin, 158);
+    g.lineTo(Wd - margin, 158);
     g.stroke();
 
-    // Date & Price
-    g.font = 'italic 22px Georgia, serif';
-    const dateStr = new Date().toLocaleDateString(lang === 'vi' ? 'vi-VN' : 'en-US', {
+    // Dateline
+    g.fillStyle = mutedInk;
+    g.font = '500 20px "Be Vietnam Pro", "Merriweather", serif';
+    const dateStr = new Date().toLocaleDateString(isVi ? 'vi-VN' : 'en-US', {
       weekday: 'long',
       year: 'numeric',
       month: 'long',
       day: 'numeric'
     });
-    g.fillText(`${dateStr}  ·  ${t('paperPrice')}`, Wd / 2, 214);
+    g.fillText(`${dateStr}  ·  ${t('paperPrice')}  ·  ${this._getCardSerial(card)}`, Wd / 2, 192);
 
+    g.strokeStyle = ink;
     g.lineWidth = 1;
     g.beginPath();
-    g.moveTo(60, 232);
-    g.lineTo(Wd - 60, 232);
+    g.moveTo(margin, 212);
+    g.lineTo(Wd - margin, 212);
     g.stroke();
 
-    // Headline
-    g.font = '900 54px "Playfair Display", Georgia, serif';
-    const hy = this.wrapText(g, story.headline.toUpperCase(), Wd / 2, 300, Wd - 140, 62, 3);
+    // Headline with generous Vietnamese line-height
+    g.fillStyle = ink;
+    g.font = '800 42px "Playfair Display", "Be Vietnam Pro", Georgia, serif';
+    const hy = this.wrapText(g, String(story.headline || card.name).toUpperCase(), Wd / 2, 272, Wd - margin * 2 - 20, 56, 3);
 
-    g.lineWidth = 3;
+    g.lineWidth = 2.5;
+    const ruleY = Math.max(hy + 6, 360);
     g.beginPath();
-    g.moveTo(60, Math.max(hy - 20, 440));
-    g.lineTo(Wd - 60, Math.max(hy - 20, 440));
+    g.moveTo(margin, ruleY);
+    g.lineTo(Wd - margin, ruleY);
     g.stroke();
 
-    // Image / Avatar with sepia tint
-    const iy = 490;
-    const iw = 380;
-    const ih = 470;
-    const tmp = document.createElement('canvas');
-    tmp.width = iw;
-    tmp.height = ih;
-    const tg = tmp.getContext('2d');
-    if (img) this.drawCover(tg, img, 0, 0, iw, ih);
-    else this.drawAvatar(tg, card.name, 0, 0, iw, ih);
+    // Centered portrait (3:4 ratio, face-safe crop)
+    const pw = 360;
+    const ph = 460;
+    const px = (Wd - pw) / 2;
+    const py = ruleY + 34;
 
+    const tmp = document.createElement('canvas');
+    tmp.width = pw;
+    tmp.height = ph;
+    const tg = tmp.getContext('2d');
+    if (img) this.drawCover(tg, img, 0, 0, pw, ph, 0.18);
+    else this.drawAvatar(tg, card.name, 0, 0, pw, ph);
+
+    // Gentle warm sepia wash
     try {
-      const d = tg.getImageData(0, 0, iw, ih);
-      const px = d.data;
-      for (let i = 0; i < px.length; i += 4) {
-        const yLum = 0.3 * px[i] + 0.59 * px[i + 1] + 0.11 * px[i + 2];
-        px[i] = Math.min(255, yLum * 1.08 + 16);
-        px[i + 1] = Math.min(255, yLum * 0.93 + 8);
-        px[i + 2] = Math.min(255, yLum * 0.7);
+      const d = tg.getImageData(0, 0, pw, ph);
+      const pxData = d.data;
+      for (let i = 0; i < pxData.length; i += 4) {
+        const lum = 0.3 * pxData[i] + 0.59 * pxData[i + 1] + 0.11 * pxData[i + 2];
+        pxData[i] = Math.min(255, pxData[i] * 0.55 + lum * 0.45 + 10);
+        pxData[i + 1] = Math.min(255, pxData[i + 1] * 0.55 + lum * 0.42 + 4);
+        pxData[i + 2] = Math.min(255, pxData[i + 2] * 0.55 + lum * 0.34);
       }
       tg.putImageData(d, 0, 0);
     } catch (_) {}
 
-    g.drawImage(tmp, 60, iy);
-    g.lineWidth = 4;
-    g.strokeRect(60, iy, iw, ih);
+    g.drawImage(tmp, px, py);
+    g.lineWidth = 3;
+    g.strokeStyle = ink;
+    g.strokeRect(px, py, pw, ph);
 
-    g.font = 'italic 21px Georgia, serif';
-    g.fillText(`${card.name} (${card.birth}–${card.death || t('present')})`, 60 + iw / 2, iy + ih + 34);
+    // Portrait caption
+    g.fillStyle = mutedInk;
+    g.font = 'italic 21px "Merriweather", "Be Vietnam Pro", serif';
+    const lifespanText = this._formatSafeLifespan(card, t, isVi);
+    g.fillText(`${card.name}  ·  ${lifespanText}`, Wd / 2, py + ph + 34);
 
-    // Chapter 1 Column
+    // Single spacious editorial column for crisp Vietnamese readability
+    const textTop = py + ph + 78;
+    const colW = Wd - margin * 2 - 20;
     g.textAlign = 'left';
-    g.font = '24px Georgia, "Times New Roman", serif';
-    this.wrapText(g, story.ch1, 490, iy + 26, Wd - 60 - 490, 33, 14);
+    g.fillStyle = ink;
 
-    // Section separator
-    g.lineWidth = 1.5;
-    g.beginPath();
-    g.moveTo(60, 1042);
-    g.lineTo(Wd - 60, 1042);
-    g.stroke();
+    g.font = '700 22px "Playfair Display", "Be Vietnam Pro", serif';
+    g.fillText(isVi ? 'I. DIỄN BIẾN CHÍNH' : 'I. THE CHRONICLE', margin + 10, textTop);
 
-    // Split columns for Chapters 2 & 3
-    g.beginPath();
-    g.moveTo(Wd / 2, 1062);
-    g.lineTo(Wd / 2, 1336);
-    g.stroke();
+    g.font = '400 22px "Be Vietnam Pro", "Merriweather", sans-serif';
+    const afterCh1 = this.wrapText(g, story.ch1 || '', margin + 10, textTop + 36, colW, 34, 5);
 
-    g.font = '900 19px "Playfair Display", Georgia, serif';
-    g.fillText(t('paperI'), 60, 1076);
-    g.fillText(t('paperIII'), Wd / 2 + 28, 1076);
+    const ch3Top = afterCh1 + 26;
+    g.font = '700 22px "Playfair Display", "Be Vietnam Pro", serif';
+    g.fillText(isVi ? 'II. BƯỚC NGOẶT LỊCH SỬ' : 'II. THE REVELATION', margin + 10, ch3Top);
 
-    g.font = '21px Georgia, serif';
-    this.wrapText(g, story.ch2, 60, 1112, Wd / 2 - 90, 28, 8);
-    this.wrapText(g, story.ch3, Wd / 2 + 28, 1112, Wd / 2 - 88, 28, 8);
+    g.font = '400 22px "Be Vietnam Pro", "Merriweather", sans-serif';
+    this.wrapText(g, story.ch3 || story.ch2 || '', margin + 10, ch3Top + 36, colW, 34, 4);
 
-    // Cursed Item Cutout Box
-    g.setLineDash([9, 6]);
-    g.lineWidth = 2.5;
-    g.strokeRect(60, 1356, Wd - 120, 76);
+    // Cursed item cutout strip
+    const boxY = H - 220;
+    g.strokeStyle = goldInk;
+    g.setLineDash([8, 6]);
+    g.lineWidth = 2;
+    g.strokeRect(margin, boxY, Wd - margin * 2, 86);
     g.setLineDash([]);
 
     g.textAlign = 'center';
-    g.font = 'bold 21px Georgia, serif';
-    this.wrapText(g, `🏺 ${t('paperCursed')}: ${story.itemName} — ${story.itemDesc}`, Wd / 2, 1388, Wd - 170, 27, 2);
+    g.fillStyle = ink;
+    g.font = '700 21px "Be Vietnam Pro", "Merriweather", sans-serif';
+    this.wrapText(g, `🏺 ${t('paperCursed')}: ${story.itemName || '—'}`, Wd / 2, boxY + 34, Wd - margin * 2 - 40, 28, 1);
+    g.fillStyle = mutedInk;
+    g.font = '400 19px "Be Vietnam Pro", "Merriweather", sans-serif';
+    this.wrapText(g, story.itemDesc || '', Wd / 2, boxY + 66, Wd - margin * 2 - 40, 26, 1);
 
-    g.font = 'italic 17px Georgia, serif';
-    g.fillText('Live Wikipedia Gacha · Wikipedia (CC BY-SA)', Wd / 2, 1458);
+    // Bottom WAY Seal
+    const sealY = H - 86;
+    if (logoImg) {
+      g.save();
+      this.roundRect(g, margin, sealY - 24, 42, 42, 8);
+      g.clip();
+      this.drawCover(g, logoImg, margin, sealY - 24, 42, 42, 0.5);
+      g.restore();
+    }
+    g.fillStyle = goldInk;
+    g.textAlign = 'center';
+    g.font = '700 18px "Playfair Display", "Be Vietnam Pro", serif';
+    g.fillText('WHO ARE YOU · WAY — THE FATE GACHA GAME', Wd / 2, sealY + 4);
   }
 
-  drawHolo(cv, entry, story, card, img, lang, profileModel) {
+  drawHolo(cv, entry, story, card, img, lang, profileModel, logoImg = null) {
     const t = k => profileModel.t(k);
+    const isVi = lang === 'vi';
     const Wd = 800;
     const H = 1120;
     cv.width = Wd;
     cv.height = H;
     const g = cv.getContext('2d');
+    g.textBaseline = 'alphabetic';
 
-    const tierCols = {
-      myth: ['#ff007f', '#ffd700'],
-      rare: ['#ffd700', '#eb4b4b'],
-      mid: ['#d32ce6', '#8847ff'],
-      common: ['#4b69ff', '#8e9aa8']
-    }[card.tier || 'common'] || ['#4b69ff', '#8e9aa8'];
+    const tier = String(card.tier || 'common').toLowerCase();
+    const isLimit = Boolean(card.isLimitCard || card.isSecretRecipe || tier === 'myth');
+    const gold = '#d4af37';
+    const goldLight = '#f6df8b';
+    const accentCols = isLimit
+      ? ['#ff4da6', '#ffd700']
+      : tier === 'rare'
+        ? ['#f6df8b', '#e67e22']
+        : tier === 'mid'
+          ? ['#d8a1ff', '#8b5cf6']
+          : ['#93c5fd', '#d4af37'];
 
-    // Deep cosmic background
+    // Luxury dark Tarot / Pokémon collector background
     const bg = g.createLinearGradient(0, 0, Wd, H);
-    bg.addColorStop(0, '#1a0d2e');
-    bg.addColorStop(1, '#07040f');
+    bg.addColorStop(0, '#171422');
+    bg.addColorStop(0.5, '#0e0c18');
+    bg.addColorStop(1, '#181320');
     g.fillStyle = bg;
-    this.roundRect(g, 0, 0, Wd, H, 38);
+    this.roundRect(g, 0, 0, Wd, H, 34);
     g.fill();
 
-    // Prismatic holographic light beams
-    g.save();
-    this.roundRect(g, 0, 0, Wd, H, 38);
-    g.clip();
-    g.globalCompositeOperation = 'screen';
+    // Subtle radial aura behind portrait
+    const aura = g.createRadialGradient(Wd / 2, 390, 40, Wd / 2, 390, 380);
+    aura.addColorStop(0, isLimit ? 'rgba(255, 77, 166, 0.22)' : 'rgba(212, 175, 55, 0.16)');
+    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    g.fillStyle = aura;
+    g.fillRect(0, 0, Wd, H);
 
-    for (let i = -10; i < 30; i++) {
-      g.fillStyle = `hsla(${(i * 13 + 360) % 360}, 100%, 60%, 0.11)`;
-      g.beginPath();
-      g.moveTo(i * 60, 0);
-      g.lineTo(i * 60 + 40, 0);
-      g.lineTo(i * 60 - H * 0.6 + 40, H);
-      g.lineTo(i * 60 - H * 0.6, H);
-      g.fill();
-    }
-
-    // Star dust particles
-    for (let i = 0; i < 70; i++) {
-      g.fillStyle = `rgba(255, 255, 255, ${Math.random() * 0.7})`;
-      const r = Math.random() * 3 + 0.5;
-      g.beginPath();
-      g.arc(Math.random() * Wd, Math.random() * H, r, 0, 7);
-      g.fill();
-    }
-    g.restore();
-
-    // Glowing border
-    const bd = g.createLinearGradient(0, 0, Wd, H);
-    bd.addColorStop(0, tierCols[0]);
-    bd.addColorStop(1, tierCols[1]);
-    g.lineWidth = 14;
-    g.strokeStyle = bd;
-    this.roundRect(g, 10, 10, Wd - 20, H - 20, 34);
+    // Ornate thin 2px gold border + inner hairline
+    g.lineWidth = 2.5;
+    g.strokeStyle = gold;
+    this.roundRect(g, 18, 18, Wd - 36, H - 36, 26);
     g.stroke();
 
-    // Rarity Header
+    g.lineWidth = 1;
+    g.strokeStyle = 'rgba(212, 175, 55, 0.38)';
+    this.roundRect(g, 30, 30, Wd - 60, H - 60, 20);
+    g.stroke();
+
+    // Corner filigree accents
+    const drawCorner = (cx, cy, dx, dy) => {
+      g.save();
+      g.strokeStyle = goldLight;
+      g.lineWidth = 2.5;
+      g.beginPath();
+      g.moveTo(cx, cy + dy * 26);
+      g.lineTo(cx, cy);
+      g.lineTo(cx + dx * 26, cy);
+      g.stroke();
+      g.fillStyle = goldLight;
+      g.beginPath();
+      g.arc(cx + dx * 8, cy + dy * 8, 3, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    };
+    drawCorner(36, 36, 1, 1);
+    drawCorner(Wd - 36, 36, -1, 1);
+    drawCorner(36, H - 36, 1, -1);
+    drawCorner(Wd - 36, H - 36, -1, -1);
+
+    // Top row: Rarity pill + Serial number
+    const rarityLabel = this._getStylizedRarity(card);
+    this._drawPill(g, rarityLabel, 56, 54, 38, {
+      font: '700 17px "Be Vietnam Pro", sans-serif',
+      bg: isLimit ? 'rgba(255, 77, 166, 0.22)' : 'rgba(212, 175, 55, 0.16)',
+      border: accentCols[0],
+      color: goldLight
+    });
+
+    g.textAlign = 'right';
+    g.fillStyle = 'rgba(246, 223, 139, 0.85)';
+    g.font = '700 18px "Be Vietnam Pro", monospace';
+    g.fillText(this._getCardSerial(card), Wd - 56, 79);
+
+    // Card title in Playfair Display
     g.textAlign = 'center';
-    g.fillStyle = tierCols[0];
-    g.font = '800 26px Orbitron, "Segoe UI", sans-serif';
-    g.fillText(t('r_' + card.tier).toUpperCase(), Wd / 2, 76);
+    g.fillStyle = '#fff9e6';
+    g.font = '800 42px "Playfair Display", "Be Vietnam Pro", Georgia, serif';
+    this.wrapText(g, card.name || 'Unknown', Wd / 2, 144, Wd - 120, 48, 1);
 
-    // Portrait / Avatar
+    // Center Portrait (strict 3:4 aspect ratio, face-safe center 20%)
+    const pw = 390;
+    const ph = 520;
+    const px = (Wd - pw) / 2;
+    const py = 172;
+
     g.save();
-    this.roundRect(g, 60, 100, Wd - 120, 520, 22);
+    this.roundRect(g, px, py, pw, ph, 20);
     g.clip();
-    if (img) this.drawCover(g, img, 60, 100, Wd - 120, 520);
-    else this.drawAvatar(g, card.name, 60, 100, Wd - 120, 520);
+    if (img) this.drawCover(g, img, px, py, pw, ph, 0.2);
+    else this.drawAvatar(g, card.name, px, py, pw, ph);
     g.restore();
 
-    g.lineWidth = 5;
-    g.strokeStyle = bd;
-    this.roundRect(g, 60, 100, Wd - 120, 520, 22);
+    g.lineWidth = 2.5;
+    const frameGrad = g.createLinearGradient(px, py, px + pw, py + ph);
+    frameGrad.addColorStop(0, accentCols[0]);
+    frameGrad.addColorStop(1, accentCols[1]);
+    g.strokeStyle = frameGrad;
+    this.roundRect(g, px, py, pw, ph, 20);
     g.stroke();
 
-    // Name
-    g.fillStyle = '#fff';
-    g.font = '900 50px "Playfair Display", Georgia, serif';
-    const yName = this.wrapText(g, card.name, Wd / 2, 688, Wd - 120, 56, 2);
-
-    // Subtitle / Country / Target Role
-    g.fillStyle = tierCols[0];
-    g.font = '700 24px "Segoe UI", sans-serif';
+    // Clean attribute pills (2 neat centered rows)
     const countryLabel = card.countryId && card.countryId !== 'any'
-      ? '  ·  ' + profileModel.getCountryLabel(card.countryId, lang)
-      : '';
-    const rolePrefix = card.targetRole ? `${card.targetRole}  ·  ` : '';
-    g.fillText(`${rolePrefix}${card.birth} – ${card.death || t('present')}${countryLabel}`, Wd / 2, yName + 4);
+      ? profileModel.getCountryLabel(card.countryId, lang)
+      : (isVi ? 'Bí ẩn' : 'Unknown');
+    const eraLabel = this._formatSafeLifespan(card, t, isVi);
+    const univLabel = card.universe === 'fictional'
+      ? (isVi ? 'Giả tưởng' : 'Fictional')
+      : card.universe === 'multiverse'
+        ? (isVi ? 'Đa vũ trụ' : 'Multiverse')
+        : (isVi ? 'Lịch sử' : 'Historical');
+    const genderRaw = String(card.gender || '').toLowerCase();
+    const genderLabel = genderRaw === 'female' ? (isVi ? 'Nữ' : 'Female') : genderRaw === 'male' ? (isVi ? 'Nam' : 'Male') : (isVi ? 'Đa dạng' : 'Other');
+    const scoreText = `${isVi ? 'Khớp' : 'Match'} ${card.score ?? 100}%`;
+    const fameRank = card.score >= 85 ? 'S-RANK' : card.score >= 65 ? 'A-RANK' : 'B-RANK';
 
-    // Similarity Bar
-    const by = yName + 36;
-    g.fillStyle = 'rgba(255, 255, 255, 0.15)';
-    this.roundRect(g, 60, by, Wd - 120, 26, 13);
+    const drawCenteredPillRow = (labels, rowY) => {
+      g.font = '600 17px "Be Vietnam Pro", sans-serif';
+      const gap = 12;
+      const widths = labels.map(txt => g.measureText(txt).width + 30);
+      const totalW = widths.reduce((a, b) => a + b, 0) + gap * (labels.length - 1);
+      let cx = (Wd - totalW) / 2;
+      labels.forEach((txt, idx) => {
+        this._drawPill(g, txt, cx, rowY, 34, {
+          font: '600 17px "Be Vietnam Pro", sans-serif',
+          bg: 'rgba(255, 255, 255, 0.06)',
+          border: 'rgba(212, 175, 55, 0.45)',
+          color: '#f3ebd0',
+          padX: 15
+        });
+        cx += widths[idx] + gap;
+      });
+    };
+
+    drawCenteredPillRow([`🌌 ${univLabel}`, `⚧ ${genderLabel}`, `⏳ ${eraLabel}`], 728);
+    drawCenteredPillRow([`🌍 ${countryLabel}`, `✨ ${scoreText}`, `🏆 ${fameRank}`], 774);
+
+    // Bottom luxury ribbon: role/title + 1 short tagline/feat
+    const ribX = 58;
+    const ribY = 842;
+    const ribW = Wd - 116;
+    const ribH = 152;
+    g.fillStyle = 'rgba(212, 175, 55, 0.08)';
+    g.strokeStyle = 'rgba(212, 175, 55, 0.45)';
+    g.lineWidth = 1.5;
+    this.roundRect(g, ribX, ribY, ribW, ribH, 16);
     g.fill();
+    g.stroke();
 
-    g.fillStyle = bd;
-    this.roundRect(g, 60, by, Math.max(26, (Wd - 120) * (card.score || 50) / 100), 26, 13);
-    g.fill();
+    const roleTitle = card.targetRole || (isLimit ? 'Mythic / Limit Entity' : (isVi ? 'Nhân vật Định Mệnh' : 'Fated Figure'));
+    g.textAlign = 'center';
+    g.fillStyle = goldLight;
+    g.font = '700 22px "Playfair Display", "Be Vietnam Pro", serif';
+    this.wrapText(g, roleTitle, Wd / 2, ribY + 42, ribW - 44, 28, 1);
 
-    g.fillStyle = '#fff';
-    g.font = '700 22px "Segoe UI", sans-serif';
-    g.fillText(`${t('holoSim')} ${card.score}%`, Wd / 2, by + 56);
+    const featText = card.customIntro || card.desc || (story && story.itemName) || '';
+    g.fillStyle = 'rgba(241, 245, 249, 0.88)';
+    g.font = '400 19px "Be Vietnam Pro", sans-serif';
+    this.wrapText(g, featText, Wd / 2, ribY + 84, ribW - 56, 28, 2);
 
-    // Description
-    g.fillStyle = 'rgba(255, 255, 255, 0.88)';
-    g.font = 'italic 24px Georgia, serif';
-    this.wrapText(g, card.desc, Wd / 2, by + 96, Wd - 140, 32, 2);
-
-    // Cursed Item Badge
-    g.setLineDash([9, 6]);
-    g.lineWidth = 3;
-    g.strokeStyle = tierCols[0];
-    g.strokeRect(60, H - 190, Wd - 120, 104);
-    g.setLineDash([]);
-
-    g.fillStyle = '#fff';
-    g.font = 'bold 22px "Segoe UI", sans-serif';
-    this.wrapText(g, `🏺 ${story.itemName}`, Wd / 2, H - 154, Wd - 160, 28, 2);
-
-    g.font = 'italic 19px Georgia, serif';
-    g.fillStyle = 'rgba(255, 255, 255, 0.8)';
-    this.wrapText(g, story.itemDesc, Wd / 2, H - 112, Wd - 160, 25, 2);
-
-    // Footer
-    g.fillStyle = 'rgba(255, 255, 255, 0.55)';
-    g.font = '600 16px Orbitron, "Segoe UI", sans-serif';
-    g.fillText('LIVE WIKIPEDIA GACHA', Wd / 2, H - 44);
+    // Bottom WAY • WHO ARE YOU watermark (+ tiny iconbody mark if available)
+    const wmY = H - 62;
+    const wmText = 'WAY  •  WHO ARE YOU';
+    g.font = '700 18px "Playfair Display", "Be Vietnam Pro", serif';
+    const wmWidth = g.measureText(wmText).width;
+    if (logoImg) {
+      const iconSz = 30;
+      const startX = (Wd - (iconSz + 12 + wmWidth)) / 2;
+      g.save();
+      this.roundRect(g, startX, wmY - 22, iconSz, iconSz, 6);
+      g.clip();
+      this.drawCover(g, logoImg, startX, wmY - 22, iconSz, iconSz, 0.5);
+      g.restore();
+      g.textAlign = 'left';
+      g.fillStyle = 'rgba(246, 223, 139, 0.78)';
+      g.fillText(wmText, startX + iconSz + 12, wmY);
+    } else {
+      g.textAlign = 'center';
+      g.fillStyle = 'rgba(246, 223, 139, 0.78)';
+      g.fillText(wmText, Wd / 2, wmY);
+    }
   }
 
   // ==========================================================================
   // Export Modal Management
   // ==========================================================================
+  async _ensureVietnameseFonts() {
+    if (typeof document === 'undefined' || !document.fonts) return;
+    try {
+      await Promise.race([
+        Promise.allSettled([
+          document.fonts.load('700 48px "Playfair Display"', 'ĐƯƠẬẮỘ Báo Thời Không WAY'),
+          document.fonts.load('400 22px "Merriweather"', 'ĐƯƠẬẮỘ Tiếng Việt'),
+          document.fonts.load('600 22px "Be Vietnam Pro"', 'ĐƯƠẬẮỘ Tiếng Việt'),
+          document.fonts.ready
+        ]),
+        new Promise(r => setTimeout(r, 2500))
+      ]);
+    } catch (_) {}
+  }
+
   async renderExport(entry, kind, profileModel) {
     if (!entry) return;
     this.expLoad.hidden = false;
@@ -1211,17 +1493,18 @@ export class CardView {
     this.tabHolo.classList.toggle('on', kind === 'holo');
 
     try {
-      if (document.fonts && document.fonts.ready) {
-        await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]);
-      }
+      await this._ensureVietnameseFonts();
       const L = profileModel.lang;
-      const img = await this.loadImage(entry.card.img);
+      const [img, logoImg] = await Promise.all([
+        this.loadImage(entry.card.img),
+        this.loadImage('assets/icons/iconbody.png')
+      ]);
       const story = entry.st[L] || entry.st.en;
 
       if (kind === 'paper') {
-        this.drawPaper(this.expCanvas, entry, story, entry.card, img, L, profileModel);
+        this.drawPaper(this.expCanvas, entry, story, entry.card, img, L, profileModel, logoImg);
       } else {
-        this.drawHolo(this.expCanvas, entry, story, entry.card, img, L, profileModel);
+        this.drawHolo(this.expCanvas, entry, story, entry.card, img, L, profileModel, logoImg);
       }
     } catch (err) {
       console.error(err);
@@ -1283,6 +1566,12 @@ export class CardView {
 
         if (profileModel && typeof profileModel.incrementTotalExports === 'function') {
           profileModel.incrementTotalExports(1);
+        }
+        if (profileModel && typeof profileModel.trackQuestEvent === 'function') {
+          profileModel.trackQuestEvent('shop_or_export', 1);
+        }
+        if (profileModel && typeof profileModel.checkAndUnlockBadges === 'function') {
+          profileModel.checkAndUnlockBadges('export');
         }
 
         this.trackExportApi(cardId, userId).catch(() => {});

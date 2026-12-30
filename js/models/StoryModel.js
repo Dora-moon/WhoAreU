@@ -779,7 +779,11 @@ export class StoryModel {
           })
         });
         const j = await res.json();
-        if (!res.ok) throw new Error(j.error && j.error.message ? j.error.message : 'HTTP ' + res.status);
+        if (!res.ok) {
+          const e = new Error(j.error && j.error.message ? j.error.message : 'HTTP ' + res.status);
+          e.status = res.status;
+          throw e;
+        }
         return j.candidates[0].content.parts.map(p => p.text).join('');
       }
 
@@ -799,7 +803,11 @@ export class StoryModel {
           })
         });
         const j = await res.json();
-        if (!res.ok) throw new Error(j.error && j.error.message ? j.error.message : 'HTTP ' + res.status);
+        if (!res.ok) {
+          const e = new Error(j.error && j.error.message ? j.error.message : 'HTTP ' + res.status);
+          e.status = res.status;
+          throw e;
+        }
         return j.choices[0].message.content;
       }
 
@@ -821,7 +829,11 @@ export class StoryModel {
           })
         });
         const j = await res.json();
-        if (!res.ok) throw new Error(j.error && j.error.message ? j.error.message : 'HTTP ' + res.status);
+        if (!res.ok) {
+          const e = new Error(j.error && j.error.message ? j.error.message : 'HTTP ' + res.status);
+          e.status = res.status;
+          throw e;
+        }
         return j.content.map(p => p.text || '').join('');
       }
 
@@ -942,7 +954,7 @@ export class StoryModel {
       allowed_mini_games: ALL_MINI_GAME_IDS
     };
 
-    const prompt = `You are a wildly inventive interactive fiction writer for "Live Wikipedia Gacha".
+    const prompt = `You are a wildly inventive interactive fiction writer for "Who Are You (WAY) — The Fate Gacha Game".
 CRITICAL CREATIVITY RULE (seed: ${runSeed}):
 Do NOT use formulaic openings, clichés, or repetitive phrasing. Surprise the reader with a completely fresh scenario inspired by theme "${seedTheme}", hook "${seedHook}", and twist "${seedTwist}" — woven organically into ${card.name}'s real lore, era, and culture.
 
@@ -981,25 +993,30 @@ Return ONLY valid JSON matching this schema (no markdown fences):
     };
   }
 
-  async generateStory(card, inp, userProfileModel) {
+  async generateStory(card, inp, userProfileModel, options = {}) {
     const X = this.buildCtx(card, inp, userProfileModel);
     let story = null;
     let mode = 'offline';
+    const forceOffline = Boolean(options && options.forceOffline === true);
 
     // Refresh settings from storage to ensure latest API key and model selection
     this.settings = this._loadSettings();
 
     const apiKey = (this.settings.apiKey || this.settings.key || '').trim();
     const provider = this.settings.provider;
+    const model = this.settings.selectedModel || this.settings.model || DEF_MODELS[provider] || '';
 
-    if (provider && provider !== 'none' && apiKey) {
+    if (!forceOffline && provider && provider !== 'none' && apiKey) {
       try {
         story = await this.llmStory(X, userProfileModel);
         mode = provider;
       } catch (err) {
-        console.warn(`[StoryModel] ${provider} generation failed, safely falling back to offline template engine:`, err);
-        story = null;
-        mode = 'offline';
+        const wrapped = new Error(err && err.message ? err.message : String(err));
+        wrapped.isAiError = true;
+        wrapped.provider = provider;
+        wrapped.model = model;
+        wrapped.status = err && err.status ? err.status : (err && err.name === 'AbortError' ? 'TIMEOUT' : null);
+        throw wrapped;
       }
     }
 

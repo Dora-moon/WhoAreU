@@ -482,3 +482,46 @@ export function filterAndRankCandidates(candidates, userInputs, minSurvivors = 2
 
   return result.sort((a, b) => (b._eval?.score || 0) - (a._eval?.score || 0));
 }
+
+/**
+ * Canonical candidate key used for owned/anti-duplicate lookup.
+ */
+export function getCandidateSelectionKey(candidate) {
+  if (!candidate || typeof candidate !== 'object') return '';
+  if (candidate.char_key) return String(candidate.char_key).toLowerCase().trim();
+  if (candidate.pageid != null) return String(candidate.pageid).toLowerCase().trim();
+  if (candidate.id != null) return String(candidate.id).toLowerCase().trim();
+  return String(candidate.name || candidate.title || '').toLowerCase().trim();
+}
+
+/**
+ * Purposeful Squared-Match + Anti-Duplicate Candidate Weighting:
+ *   matchWeight = Math.pow(Math.max(10, candidate.score || 50), 2)
+ *   dupPenalty  = isOwned ? Math.max(0.25, 1 - antiDupReduction) : 1.0
+ *   finalWeight = matchWeight * dupPenalty
+ */
+export function computeCandidateSelectionWeight(candidate, { ownedKeys = null, antiDupReduction = 0 } = {}) {
+  const score = Math.max(10, Number(candidate?.score) || 50);
+  const matchWeight = Math.pow(score, 2);
+
+  let isOwned = false;
+  if (ownedKeys && ownedKeys.size > 0 && candidate) {
+    const k = getCandidateSelectionKey(candidate);
+    const nameKey = String(candidate.name || candidate.title || '').toLowerCase().trim();
+    if ((k && ownedKeys.has(k)) || (nameKey && ownedKeys.has(nameKey))) {
+      isOwned = true;
+    }
+  }
+
+  const reduction = Math.max(0, Math.min(0.75, Number(antiDupReduction) || 0));
+  const dupPenalty = isOwned ? Math.max(0.25, 1 - reduction) : 1.0;
+  const finalWeight = matchWeight * dupPenalty;
+
+  return {
+    score,
+    matchWeight,
+    isOwned,
+    dupPenalty,
+    finalWeight
+  };
+}

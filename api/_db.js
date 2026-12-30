@@ -705,6 +705,30 @@ export async function upsertDiscoveredCharacters(characters) {
   return { success: true, inserted, updated, total, upserted: inserted + updated, errors };
 }
 
+export async function deleteUserCard(userId, cardId) {
+  if (!userId || !cardId) return { success: false, deleted: false, error: 'userId and cardId required' };
+  const cleanUser = String(userId).trim();
+  const cleanCard = String(cardId).trim();
+
+  if (!sql) {
+    const existing = fallbackStore.cards.get(cleanCard);
+    if (existing && (!existing.user_id || existing.user_id === cleanUser)) {
+      fallbackStore.cards.delete(cleanCard);
+      return { success: true, deleted: true, card_id: cleanCard };
+    }
+    return { success: true, deleted: false, card_id: cleanCard };
+  }
+
+  await ensureTables();
+  const res = await sql`
+    DELETE FROM user_cards
+    WHERE user_id = ${cleanUser} AND card_id = ${cleanCard}
+    RETURNING card_id;
+  `;
+  const rows = getRows(res);
+  return { success: true, deleted: rows.length > 0, card_id: cleanCard };
+}
+
 export async function trackCardExport(cardId, userId = null) {
   if (!cardId) return { success: false, error: 'cardId required' };
 

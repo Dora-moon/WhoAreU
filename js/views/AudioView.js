@@ -131,6 +131,49 @@ export class AudioView {
     this.tone(1320, 0.25, 'sine', 0.12, 0.1);
   }
 
+  // ---- Gacha Juice Synthesized SFX ----
+  playRareChime() {
+    if (!this.on) return;
+    this.init();
+    [659, 880, 1175, 1568].forEach((f, i) => {
+      this.tone(f, 0.35, 'triangle', 0.14, i * 0.065);
+    });
+  }
+
+  playMythicDrop() {
+    if (!this.on) return;
+    this.init();
+    this.tone(62, 0.9, 'sine', 0.42, 0, 26);
+    this.tone(124, 0.5, 'triangle', 0.2, 0.04, 52);
+    [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => {
+      this.tone(f, 0.38, 'sine', 0.08, 0.18 + i * 0.07);
+    });
+  }
+
+  playSkillUpgrade() {
+    if (!this.on) return;
+    this.init();
+    this.tone(523, 0.14, 'triangle', 0.16, 0);
+    this.tone(784, 0.18, 'triangle', 0.18, 0.08);
+    this.tone(1047, 0.32, 'sine', 0.2, 0.16);
+  }
+
+  playSellSound() {
+    if (!this.on) return;
+    this.init();
+    this.tone(988, 0.09, 'sine', 0.15, 0);
+    this.tone(1319, 0.14, 'sine', 0.14, 0.07);
+    this.tone(1760, 0.2, 'triangle', 0.08, 0.13);
+  }
+
+  playCheckInFanfare() {
+    if (!this.on) return;
+    this.init();
+    [523, 659, 784, 1047].forEach((f, i) => {
+      this.tone(f, i === 3 ? 0.48 : 0.16, 'triangle', 0.17, i * 0.08);
+    });
+  }
+
   win(tier) {
     this.init();
     if (tier === 'common') {
@@ -141,23 +184,10 @@ export class AudioView {
         this.tone(f, 0.28, 'triangle', 0.22, i * 0.09);
         this.tone(f * 2, 0.2, 'sine', 0.08, i * 0.09);
       });
+    } else if (tier === 'myth' || tier === 'mythic') {
+      this.playMythicDrop();
     } else {
-      // Rare tier: Sub-bass boom, triumphant chords, and starlight cascades
-      this.tone(55, 1, 'sine', 0.5, 0, 28);
-      const chords = [
-        [261, 329, 392],
-        [261, 329, 392],
-        [349, 440, 523],
-        [392, 494, 587, 784]
-      ];
-      chords.forEach((ch, i) => {
-        ch.forEach(f => {
-          this.tone(f, i === 3 ? 1.3 : 0.28, 'sawtooth', 0.07, i * 0.26);
-        });
-      });
-      for (let i = 0; i < 10; i++) {
-        this.tone(1400 + Math.random() * 2200, 0.25, 'sine', 0.06, 1 + i * 0.07);
-      }
+      this.playRareChime();
     }
   }
 }

@@ -8,7 +8,7 @@
 import { STORY_TONE_CONFIG, getRarityStoryConfig, pickSmartMiniGame } from '../models/StoryModel.js';
 
 export class StoryController {
-  constructor({ userProfileModel, storyModel, inventoryModel, storyView, cardView, audioView, miniGameView }) {
+  constructor({ userProfileModel, storyModel, inventoryModel, storyView, cardView, audioView, miniGameView, settingsView = null }) {
     this.userProfileModel = userProfileModel;
     this.storyModel = storyModel;
     this.inventoryModel = inventoryModel;
@@ -16,6 +16,7 @@ export class StoryController {
     this.cardView = cardView;
     this.audioView = audioView;
     this.miniGameView = miniGameView;
+    this.settingsView = settingsView;
 
     this.currentCard = null;
     this.lastInput = null;
@@ -24,9 +25,14 @@ export class StoryController {
     this.currentStage = 0;
     this.currentChoiceIndex = -1;
     this.isStoryBusy = false;
+    this.isMinimized = false;
     this.currentChapter = 0;
     this.totalChapters = 0;
     this.chapterResults = []; // track mini-game results per chapter
+    this.onPhaseBUiUpdate = null;
+    this.companionBotModel = null;
+    this.companionBotView = null;
+    this._intervenedChapters = new Set();
 
     this.init();
   }
@@ -39,6 +45,186 @@ export class StoryController {
       onCopy: () => this.handleCopyCurrentStory(),
       onAgain: () => this.handleWeave()
     });
+
+    // Minimize / Reopen floating story overlay
+    if (this.storyView.btnMinimize) {
+      this.storyView.btnMinimize.onclick = () => this.minimizeStory();
+    }
+    if (this.storyView.btnReopen) {
+      this.storyView.btnReopen.onclick = () => this.reopenStory();
+    }
+    if (this.storyView.backdrop) {
+      this.storyView.backdrop.onclick = () => this.requestCloseStory();
+    }
+
+    // AI Error Failsafe Dialog buttons
+    const btnAiRetry = document.getElementById('btnAiRetry');
+    const btnAiSettings = document.getElementById('btnAiSettings');
+    const btnAiOffline = document.getElementById('btnAiOffline');
+    if (btnAiRetry) {
+      btnAiRetry.onclick = () => {
+        this.storyView.closeAiErrorDialog();
+        this.handleWeave({ forceOffline: false });
+      };
+    }
+    if (btnAiSettings) {
+      btnAiSettings.onclick = () => {
+        this.storyView.closeAiErrorDialog();
+        if (this.settingsView && typeof this.settingsView.open === 'function') {
+          this.settingsView.open();
+        }
+      };
+    }
+    if (btnAiOffline) {
+      btnAiOffline.onclick = () => {
+        this.storyView.closeAiErrorDialog();
+        this.handleWeave({ forceOffline: true });
+      };
+    }
+
+    // Story Close Confirmation Dialog buttons
+    const btnStoryContinue = document.getElementById('btnStoryContinue');
+    const btnStoryHide = document.getElementById('btnStoryHide');
+    const btnStoryExit = document.getElementById('btnStoryExit');
+    if (btnStoryContinue) {
+      btnStoryContinue.onclick = () => {
+        this.storyView.closeConfirmDialog();
+      };
+    }
+    if (btnStoryHide) {
+      btnStoryHide.onclick = () => {
+        this.storyView.closeConfirmDialog();
+        this.minimizeStory();
+      };
+    }
+    if (btnStoryExit) {
+      btnStoryExit.onclick = () => {
+        this.storyView.closeConfirmDialog();
+        this.hideStory();
+      };
+    }
+
+    // Companion Bot manual Story Intervention buttons
+    const btnIntervene = document.getElementById('btnBotIntervene');
+    if (btnIntervene) {
+      btnIntervene.onclick = () => this.triggerBotIntervention({ guaranteed: false });
+    }
+    const btnInterveneGuar = document.getElementById('btnBotInterveneGuaranteed');
+    if (btnInterveneGuar) {
+      btnInterveneGuar.onclick = () => this.triggerBotIntervention({ guaranteed: true });
+    }
+  }
+
+  _updateBotInterventionBtn() {
+    const bar = document.getElementById('botInterveneBar');
+    const btn = document.getElementById('btnBotIntervene');
+    const btnGuar = document.getElementById('btnBotInterveneGuaranteed');
+    if (!bar || !btn) return;
+    if (!this.companionBotModel) {
+      bar.hidden = true;
+      return;
+    }
+    const st = this.companionBotModel.getState();
+    const enabled = Boolean(st.enabled && st.interventionEnabled);
+    bar.hidden = !enabled;
+    if (!enabled) return;
+    const isVi = this.userProfileModel?.lang === 'vi';
+    const chance = this.companionBotModel.getInterventionChance();
+    const used = this._intervenedChapters && this._intervenedChapters.has(this.currentChapter);
+    btn.disabled = used;
+    btn.textContent = used
+      ? (isVi ? `✓ ${st.name} đã thử chương này` : `✓ ${st.name} tried this chapter`)
+      : (isVi ? `🤖 Gọi ${st.name} can thiệp (${chance}%)` : `🤖 Call ${st.name} (${chance}%)`);
+    if (btnGuar) {
+      btnGuar.disabled = this.companionBotModel.getFateDust() < 50;
+      btnGuar.textContent = isVi ? '✨ Bảo đảm (50 Dust)' : '✨ Guarantee (50 Dust)';
+    }
+  }
+
+  async triggerBotIntervention({ guaranteed = false } = {}) {
+    if (!this.companionBotModel || !this.currentStory) return null;
+    const isVi = this.userProfileModel?.lang === 'vi';
+    const st = this.companionBotModel.getState();
+    if (!st.enabled || !st.interventionEnabled) {
+      this.cardView.toast(isVi ? 'Bot can thiệp đang tắt trong Cài đặt.' : 'Bot intervention is disabled.');
+      return null;
+    }
+
+    if (guaranteed) {
+      if (!this.companionBotModel.spendFateDust(50)) {
+        this.cardView.toast(isVi ? '✨ Cần 50 Fate Dust để chắc chắn can thiệp!' : '✨ Need 50 Fate Dust!');
+        return null;
+      }
+    } else {
+      if (this._intervenedChapters.has(this.currentChapter)) {
+        this.cardView.toast(isVi ? 'Bạn đã roll miễn phí chương này rồi!' : 'Free roll already used this chapter!');
+        return null;
+      }
+      this._intervenedChapters.add(this.currentChapter);
+    }
+
+    const rollRes = this.companionBotModel.rollIntervention({ guaranteed });
+    this._updateBotInterventionBtn();
+
+    const box = document.getElementById('botInterventionBox');
+    if (!rollRes.triggered) {
+      if (this.companionBotView) this.companionBotView.triggerMood('shake', 650);
+      this.cardView.toast(isVi
+        ? `🤖 ${st.name} chưa kịp xuất hiện (${rollRes.chance}%). Thử lại ở chương sau!`
+        : `🤖 ${st.name} missed the timing (${rollRes.chance}%).`);
+      return rollRes;
+    }
+
+    const payload = this.companionBotModel.buildInterventionPayload(this.currentCard, isVi);
+    if (this.companionBotView) this.companionBotView.triggerMood('celebrate', 1300);
+
+    if (box) {
+      box.hidden = false;
+      const { buildBotAvatarSvg } = await import('../views/CompanionBotView.js');
+      box.innerHTML = `${buildBotAvatarSvg(st, { size: 48 })}<p><strong>${payload.botName}:</strong> ${payload.comment}</p>`;
+    }
+
+    // Inject 4th Bot Wildcard choice if not already added
+    const L = this.userProfileModel.lang;
+    const localized = this.currentStory[L] || this.currentStory.en;
+    if (localized && Array.isArray(localized.choices) && !localized.choices.some(c => c.isBotWildcard)) {
+      localized.choices.push(payload.wildcardChoice);
+      if (this.currentChoiceIndex < 0 && this.storyView && this.storyView.choicesBox && !this.storyView.choicesBox.hidden) {
+        this.storyView.renderChoices(
+          localized.choices,
+          i => this.handleChoiceSelection(i),
+          -1,
+          this.currentCard
+        );
+      }
+    }
+
+    this.cardView.toast(isVi
+      ? `✨ ${st.name} đã can thiệp thành công!`
+      : `✨ ${st.name} intervened!`);
+    return { ...rollRes, payload };
+  }
+
+  hasActiveStory() {
+    return Boolean(this.currentStory || this.isStoryBusy || (this.storyView && this.storyView.section && !this.storyView.section.hidden));
+  }
+
+  minimizeStory() {
+    this.isMinimized = true;
+    this.storyView.minimizeSection();
+  }
+
+  reopenStory() {
+    this.isMinimized = false;
+    this.storyView.reopenSection();
+  }
+
+  requestCloseStory() {
+    if (this.currentStory || this.isStoryBusy) {
+      this.storyView.showCloseConfirmDialog();
+    } else {
+      this.hideStory();
+    }
   }
 
   setCurrentCard(card, input) {
@@ -48,12 +234,14 @@ export class StoryController {
 
   hideStory() {
     this.storyView.hideSection();
+    this.isMinimized = false;
     this.currentStory = null;
     this.currentStage = 0;
     this.currentChoiceIndex = -1;
     this.currentChapter = 0;
     this.totalChapters = 0;
     this.chapterResults = [];
+    this.isStoryBusy = false;
   }
 
   // Determine number of chapters based on card rarity (Common=1, Mid=2, Rare=3, Mythic=4)
@@ -79,7 +267,7 @@ export class StoryController {
     return pickSmartMiniGame(chapterObj ? chapterObj.text : '', card, usedGames, chapterIdx);
   }
 
-  // Gem rewards by rarity (critical success bonus)
+  // Gem rewards by rarity (critical success bonus + Economy Skill Tree boost)
   _getGemReward(tier, perfect) {
     const base = {
       common: 100,
@@ -89,13 +277,29 @@ export class StoryController {
       mythic: 500
     };
     const t = (tier || 'common').toLowerCase();
-    const reward = base[t] || base.common;
-    return perfect ? reward * 2 : reward; // double for perfect
+    const raw = (base[t] || base.common) * (perfect ? 2 : 1);
+    const bonusPct = (this.userProfileModel && typeof this.userProfileModel.getStoryGemBonusPct === 'function')
+      ? this.userProfileModel.getStoryGemBonusPct()
+      : 0;
+    return Math.round(raw * (1 + bonusPct / 100));
   }
 
-  async handleWeave() {
+  _refreshHeartsUI() {
+    if (!this.userProfileModel) return;
+    const h = typeof this.userProfileModel.getHearts === 'function' ? this.userProfileModel.getHearts() : 3;
+    const maxH = typeof this.userProfileModel.getMaxHearts === 'function' ? this.userProfileModel.getMaxHearts() : 3;
+    if (this.storyView && typeof this.storyView.renderHearts === 'function') {
+      this.storyView.renderHearts(h, maxH);
+    }
+    if (this.miniGameView && typeof this.miniGameView.renderHearts === 'function') {
+      this.miniGameView.renderHearts(h, maxH);
+    }
+  }
+
+  async handleWeave(options = {}) {
     if (this.isStoryBusy || !this.currentCard) return;
     this.isStoryBusy = true;
+    this.isMinimized = false;
     this.audioView.init();
 
     const t = k => this.userProfileModel.t(k);
@@ -103,6 +307,7 @@ export class StoryController {
     this.storyView.showSection();
     this.storyView.resetStoryView();
     this.storyView.renderDialogueHeader(this.userProfileModel, this.currentCard);
+    this._refreshHeartsUI();
     this.storyView.setLoading(true, t('loading'));
 
     this.currentStory = null;
@@ -112,6 +317,10 @@ export class StoryController {
     this.totalChapters = this._getTotalChapters(this.currentCard.tier, this.currentCard);
     this.chapterResults = [];
     this._usedMiniGames = new Set();
+    this._intervenedChapters = new Set();
+    const box = document.getElementById('botInterventionBox');
+    if (box) { box.hidden = true; box.replaceChildren(); }
+    this._updateBotInterventionBtn();
 
     const inp = this.lastInput || this.userProfileModel.getInputs();
 
@@ -119,15 +328,23 @@ export class StoryController {
       const { story, mode, context } = await this.storyModel.generateStory(
         this.currentCard,
         inp,
-        this.userProfileModel
+        this.userProfileModel,
+        options
       );
       this.currentStory = story;
       this.currentMode = mode;
       this.currentContext = context; // store for tone, etc.
     } catch (err) {
       console.error('Story generation error:', err);
-      this.cardView.toast(t('llmFail'));
       this.isStoryBusy = false;
+      this.storyView.setLoading(false);
+      // Transparent AI failsafe: NEVER silently fall back to offline.
+      this.storyView.showAiErrorDialog({
+        provider: err && err.provider,
+        model: err && err.model,
+        status: err && err.status,
+        message: err && err.message ? err.message : String(err)
+      });
       return;
     } finally {
       this.storyView.setLoading(false);
@@ -193,8 +410,73 @@ export class StoryController {
       const used = this._usedMiniGames || (this._usedMiniGames = new Set());
       const gameKey = this._getMiniGameForChapter(this.currentChapter, this.currentCard, chapterObj, used);
       used.add(gameKey);
-      const gameResult = await this._playMiniGame(gameKey, chapterObj ? chapterObj.miniGameContext : null);
+
+      let gameResult = null;
+      let retry = true;
+      let triggeredBadEnding = false;
+      let lostHeartThisGame = false;
+
+      while (retry) {
+        retry = false;
+        gameResult = await this._playMiniGame(gameKey, chapterObj ? chapterObj.miniGameContext : null);
+        if (gameResult && !gameResult.success && !gameResult.skipped) {
+          lostHeartThisGame = true;
+          const outcome = this.applyMiniGameFailureHeartLoss();
+          this._refreshHeartsUI();
+          if (typeof this.onPhaseBUiUpdate === 'function') this.onPhaseBUiUpdate();
+
+          const isVi = this.userProfileModel.lang === 'vi';
+          const decision = await new Promise(resolve => {
+            if (!this.storyView || typeof this.storyView.showHeartFailurePrompt !== 'function') {
+              resolve(outcome.isGameOver ? 'bad_ending' : 'continue');
+              return;
+            }
+            this.storyView.showHeartFailurePrompt({
+              hearts: outcome.hearts,
+              maxHearts: outcome.maxHearts,
+              isGameOver: outcome.isGameOver,
+              isVi,
+              hasPotion: this.userProfileModel.getHeartPotions() >= 1,
+              potionPrice: 100,
+              onRetry: () => resolve('retry'),
+              onContinueFail: () => resolve('continue'),
+              onRevivePotion: () => resolve('revive'),
+              onAcceptBadEnding: () => resolve('bad_ending')
+            });
+          });
+
+          if (decision === 'retry') {
+            retry = true;
+          } else if (decision === 'revive') {
+            const revived = this.userProfileModel.useHeartPotion({ allowDirectBuy: true });
+            if (revived.success) {
+              this._refreshHeartsUI();
+              if (typeof this.onPhaseBUiUpdate === 'function') this.onPhaseBUiUpdate();
+              this.cardView.toast(isVi ? '🧪 Đã hồi sinh +1 Tim!' : '🧪 Revived +1 Heart!');
+              retry = true;
+            } else {
+              this.cardView.toast(isVi ? '💎 Không đủ Gem để mua Bình Hồi Tim (100 💎)!' : '💎 Not enough Gems for Heart Potion (100 💎)!');
+              triggeredBadEnding = true;
+            }
+          } else if (decision === 'bad_ending') {
+            triggeredBadEnding = true;
+          }
+        }
+      }
+
       this.chapterResults.push(gameResult);
+
+      if (triggeredBadEnding) {
+        await this._triggerBadEnding();
+        return;
+      }
+
+      if (gameResult && gameResult.success && this.userProfileModel && typeof this.userProfileModel.checkAndUnlockBadges === 'function') {
+        this.userProfileModel.checkAndUnlockBadges('minigame_win', {
+          gameKey,
+          lostHeart: lostHeartThisGame
+        });
+      }
 
       const bridgeText = this._generateBridgeText(gameResult, this.currentChapter + 1);
       await this.storyView.typeChapter(
@@ -341,6 +623,44 @@ export class StoryController {
     };
   }
 
+  applyMiniGameFailureHeartLoss() {
+    const hearts = (this.userProfileModel && typeof this.userProfileModel.deductHeart === 'function')
+      ? this.userProfileModel.deductHeart()
+      : 0;
+    const maxHearts = (this.userProfileModel && typeof this.userProfileModel.getMaxHearts === 'function')
+      ? this.userProfileModel.getMaxHearts()
+      : 3;
+    return {
+      hearts,
+      maxHearts,
+      isGameOver: hearts <= 0
+    };
+  }
+
+  async _triggerBadEnding() {
+    const isVi = this.userProfileModel.lang === 'vi';
+    const consolationGems = 25;
+    if (this.userProfileModel && typeof this.userProfileModel.addGems === 'function') {
+      this.userProfileModel.addGems(consolationGems);
+      if (typeof this.userProfileModel.checkAndUnlockBadges === 'function') {
+        this.userProfileModel.checkAndUnlockBadges('bad_ending');
+      }
+      try { await this.userProfileModel.syncStateToRemote(); } catch (_) {}
+    }
+    const text = isVi
+      ? `Hết sạch Tim giữa cơn bão định mệnh! Cuộc hành trình cùng ${this.currentCard?.name || 'nhân vật'} khép lại trong tiếc nuối. Phần thưởng an ủi: +${consolationGems} 💎.`
+      : `Out of Hearts amid the storm of destiny! The journey with ${this.currentCard?.name || 'the figure'} ends in defeat. Consolation reward: +${consolationGems} 💎.`;
+    await this.storyView.typeChapter(
+      this.currentStage + 1,
+      isVi ? '💔 Kết Thúc Bi Tráng (Bad Ending)' : '💔 Mission Failed (Bad Ending)',
+      text
+    );
+    this.cardView.toast(isVi ? `💔 Bad Ending · +${consolationGems} 💎 an ủi` : `💔 Bad Ending · +${consolationGems} 💎 consolation`);
+    this.storyView.showAfterStoryActions();
+    this.isStoryBusy = false;
+    if (typeof this.onPhaseBUiUpdate === 'function') this.onPhaseBUiUpdate();
+  }
+
   async _playMiniGame(gameKey, presetCtx = null) {
     const localized = this.currentStory[this.userProfileModel.lang] || this.currentStory.en;
     const generated = this._generateMiniGameContext(gameKey, this.currentChapter, localized);
@@ -352,6 +672,9 @@ export class StoryController {
       loseConsequence: presetCtx.loseConsequence || generated.loseConsequence
     } : generated;
 
+    const hearts = typeof this.userProfileModel.getHearts === 'function' ? this.userProfileModel.getHearts() : 3;
+    const maxHearts = typeof this.userProfileModel.getMaxHearts === 'function' ? this.userProfileModel.getMaxHearts() : 3;
+
     return new Promise(resolve => {
       this.miniGameView.start(gameKey, {
         missionTitle: ctx.missionTitle,
@@ -359,6 +682,8 @@ export class StoryController {
         characterImg: ctx.characterImg,
         winConsequence: ctx.winConsequence,
         loseConsequence: ctx.loseConsequence,
+        hearts,
+        maxHearts,
         onComplete: (result) => {
           // Attach consequence text to result for narrative bridge
           result.winConsequence = ctx.winConsequence;
@@ -431,19 +756,37 @@ export class StoryController {
       rewardType = 'completion';
     }
 
+    // Phase B: Award +1 SP for completing any story quest & track Daily/Weekly Quests
+    let awardedSP = false;
+    if (this.userProfileModel && typeof this.userProfileModel.addSP === 'function') {
+      this.userProfileModel.addSP(1, false);
+      awardedSP = true;
+    }
+    if (this.userProfileModel && typeof this.userProfileModel.trackQuestEvent === 'function') {
+      this.userProfileModel.trackQuestEvent('story', 1);
+    }
+    if (this.userProfileModel && typeof this.userProfileModel.checkAndUnlockBadges === 'function') {
+      this.userProfileModel.checkAndUnlockBadges('story_complete');
+    }
+
     if (gemReward > 0) {
       this.userProfileModel.addGems(gemReward);
-      this.cardView.toast(`${t('gemReward') || 'Gem reward'}: +${gemReward} 💎 (${rewardType})`);
-      // Sync to Neon DB via POST /api/sync-state
-      try {
-        await this.userProfileModel.syncStateToRemote();
-      } catch (e) {
-        console.warn('[StoryController] Gem sync failed:', e);
-      }
+      this.cardView.toast(`${t('gemReward') || 'Gem reward'}: +${gemReward} 💎 (${rewardType})${awardedSP ? ' · +1 SP ⭐' : ''}`);
       this.audioView.win(rewardType === 'perfect' ? 'rare' : 'mid');
     } else {
+      if (awardedSP) {
+        this.cardView.toast(L === 'vi' ? '⭐ Hoàn thành cốt truyện! +1 SP' : '⭐ Story completed! +1 SP');
+      }
       this.audioView.win('mid');
     }
+
+    // Immediate sync to Neon DB via POST /api/sync-state (persists Gems + SP + Quests)
+    try {
+      await this.userProfileModel.syncStateToRemote();
+    } catch (e) {
+      console.warn('[StoryController] Story completion sync failed:', e);
+    }
+    if (typeof this.onPhaseBUiUpdate === 'function') this.onPhaseBUiUpdate();
 
     // Show after-story buttons
     this.storyView.showAfterStoryActions();

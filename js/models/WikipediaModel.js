@@ -742,13 +742,20 @@ export class WikipediaModel {
     } catch (e) {}
   }
 
+  _getExclusionWindow() {
+    const bonusLv = (this.userProfileModel && typeof this.userProfileModel.getSkillLevel === 'function')
+      ? this.userProfileModel.getSkillLevel('memory')
+      : 0;
+    return Math.min(100, RECENT_EXCLUSION_WINDOW + bonusLv * 8);
+  }
+
   _loadPulledIds() {
     try {
       if (typeof localStorage === 'undefined') return [];
       const raw = localStorage.getItem('wg_pulled_ids');
       if (!raw) return [];
       const arr = JSON.parse(raw);
-      return Array.isArray(arr) ? arr.slice(-RECENT_EXCLUSION_WINDOW) : [];
+      return Array.isArray(arr) ? arr.slice(-this._getExclusionWindow()) : [];
     } catch (e) {
       return [];
     }
@@ -757,7 +764,7 @@ export class WikipediaModel {
   _savePulledIds() {
     try {
       if (typeof localStorage === 'undefined') return;
-      localStorage.setItem('wg_pulled_ids', JSON.stringify(this._recentPulledIds.slice(-RECENT_EXCLUSION_WINDOW)));
+      localStorage.setItem('wg_pulled_ids', JSON.stringify(this._recentPulledIds.slice(-this._getExclusionWindow())));
     } catch (e) {}
   }
 
@@ -789,9 +796,9 @@ export class WikipediaModel {
       if (!key) continue;
       this._recentPulledIds.push(String(key));
     }
-    // Keep the last 60 pulled keys so reload/consecutive spins avoid repeats.
-    if (this._recentPulledIds.length > RECENT_EXCLUSION_WINDOW) {
-      this._recentPulledIds = this._recentPulledIds.slice(-RECENT_EXCLUSION_WINDOW);
+    const win = this._getExclusionWindow();
+    if (this._recentPulledIds.length > win) {
+      this._recentPulledIds = this._recentPulledIds.slice(-win);
     }
     this._savePulledIds();
     this._recordDrawnCards(cards.length, inputs);
@@ -853,7 +860,7 @@ export class WikipediaModel {
     if (inputs.gender && inputs.gender !== 'any') q.set('gender', inputs.gender);
     q.set('limit', '120');
     if (this._recentPulledIds && this._recentPulledIds.length) {
-      q.set('excludeKeys', this._recentPulledIds.slice(-RECENT_EXCLUSION_WINDOW).join(','));
+      q.set('excludeKeys', this._recentPulledIds.slice(-this._getExclusionWindow()).join(','));
     }
 
     const url = '/api/character-pool?' + q.toString();

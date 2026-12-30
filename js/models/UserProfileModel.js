@@ -1,8 +1,32 @@
 /**
  * @file UserProfileModel.js
  * @description Handles User Profile, Age, Role, Hobbies, Target Console Parameters,
- * LocalStorage persistence, i18n dictionaries, and locks state.
+ * LocalStorage persistence, i18n dictionaries, locks state, and Phase B state
+ * (Economy, Skill Tree, Hearts, 7-Day Check-In, Daily & Weekly Quests, Codex).
  */
+
+import {
+  TICKET_X10_BASE_PRICE,
+  HEART_POTION_PRICE,
+  BASE_MAX_HEARTS,
+  LUCK_SKILL_MAX_BONUS,
+  SHOP_ITEMS,
+  SKILL_BRANCHES,
+  CHECK_IN_REWARDS,
+  DAILY_QUEST_DEFS,
+  WEEKLY_QUEST_DEFS,
+  getLocalDateKey,
+  getISOWeekKey,
+  isConsecutiveDay,
+  defaultEconomyState,
+  defaultSkillTreeState,
+  defaultCheckInState,
+  defaultDailyQuestsState,
+  defaultWeeklyQuestsState,
+  defaultBadgesState,
+  normalizePhaseBState
+} from './PhaseBConstants.js';
+import { BADGES, BADGE_MAP } from '../data/Badges.js';
 
 /**
  * ~195 UN-recognized countries grouped into 6 regions + 'any'.
@@ -438,8 +462,8 @@ export const NAMES = {
 
 export const I18N = {
   en: {
-    title: 'Live Wikipedia Gacha',
-    subtitle: 'Real-Time History Matcher & Absurd Story Engine',
+    title: 'WAY · Who Are You',
+    subtitle: 'The Fate Gacha Game',
     invTip: 'Museum of Curiosities',
     gemTip: 'Diamonds & Gems — Used for Timeline Spins (Click for +1600 Daily Bonus)',
     exportedBadge: '📤 Shared / Exported',
@@ -599,17 +623,21 @@ export const I18N = {
     chaos: '🌀 CHAOS MODE UNLOCKED — absurdity 100%!',
     secret: '⏳ Secret card unlocked: You, from 2077!',
     secretHave: 'You already own the 2077 card.',
-    footer: 'Data © Wikipedia contributors (CC BY-SA). Not affiliated with any game. History may have been edited by raccoons.',
-    paperName: 'THE TEMPORAL TIMES',
+    footer: 'Who Are You (WAY) — The Fate Gacha Game · Data © Wikipedia contributors (CC BY-SA).',
+    paperName: 'THE TEMPORAL TIMES — WAY',
     paperPrice: 'Price: one cursed item',
     paperI: 'II. THE MISADVENTURE',
     paperIII: 'III. THE SECRET REVELATION',
     paperCursed: 'CURSED ITEM',
-    holoSim: 'Similarity'
+    holoSim: 'Similarity',
+    minimizeStory: '− Hide Story',
+    reopenStory: '📖 Reopen Story',
+    mythicPulseL: 'Mythic Card Beat Pulse (Audio-Reactive)',
+    bgmEnabledL: 'Background Music (BGM Widget)'
   },
   vi: {
-    title: 'Live Wikipedia Gacha',
-    subtitle: 'Máy ghép lịch sử thời gian thực & Động cơ truyện phi lý',
+    title: 'WAY · Who Are You',
+    subtitle: 'The Fate Gacha Game',
     invTip: 'Bảo tàng Vật thể Kỳ quặc',
     gemTip: 'Kim Cương & Gem — Dùng để quay dòng thời gian (Bấm để nhận +1600 Gem thưởng)',
     exportedBadge: '📤 Đã xuất chia sẻ',
@@ -775,13 +803,17 @@ export const I18N = {
     chaos: '🌀 ĐÃ MỞ CHẾ ĐỘ HỖN LOẠN — phi lý 100%!',
     secret: '⏳ Mở thẻ bí mật: Bạn, từ năm 2077!',
     secretHave: 'Bạn đã có thẻ 2077 rồi.',
-    footer: 'Dữ liệu © những người đóng góp Wikipedia (CC BY-SA). Không liên kết với trò chơi nào. Lịch sử có thể đã bị gấu mèo chỉnh sửa.',
-    paperName: 'BÁO THỜI KHÔNG',
+    footer: 'Who Are You (WAY) — The Fate Gacha Game · Dữ liệu © Wikipedia contributors (CC BY-SA).',
+    paperName: 'BÁO THỜI KHÔNG — WAY',
     paperPrice: 'Giá: một vật bị nguyền',
     paperI: 'II. CUỘC PHIÊU LƯU',
     paperIII: 'III. BÍ MẬT BỊ LỘ',
     paperCursed: 'VẬT BỊ NGUYỀN',
-    holoSim: 'Tương đồng'
+    holoSim: 'Tương đồng',
+    minimizeStory: '− Ẩn cốt truyện',
+    reopenStory: '📖 Mở lại cốt truyện',
+    mythicPulseL: 'Nhịp theo nhạc thẻ Mythic (Mythic Beat Pulse)',
+    bgmEnabledL: 'Nhạc nền (Background Music)'
   }
 };
 
@@ -822,6 +854,11 @@ export class UserProfileModel {
     this.gems = this._load(this.gemsKey, 1600);
     this.totalSpins = this._load(this.spinsKey, 0);
     this.totalExports = this._load(this.exportsKey, 0);
+
+    // Phase B state (persisted in localStorage + user_resources.settings_json)
+    this.phaseBKey = 'wg_phase_b_v1';
+    this._phaseBListeners = [];
+    this.phaseB = normalizePhaseBState(this._load(this.phaseBKey, {}) || {});
 
     const navLang = typeof navigator !== 'undefined' && navigator.language ? navigator.language : 'en';
     this.lang = this._load(this.langKey, navLang.toLowerCase().startsWith('vi') ? 'vi' : 'en');
@@ -864,6 +901,13 @@ export class UserProfileModel {
     // Secret Admin Mode state — unlocked by the trigger profile below.
     this.isAdmin = false;
 
+    // Companion Bot v2.0, Personal Gacha Stats & Low-FX Mode
+    this.companionBotModel = null;
+    this.lowFxKey = 'wg_low_fx';
+    this.gachaStatsKey = 'wg_gacha_stats';
+    this.lowFx = Boolean(this._load(this.lowFxKey, false));
+    this.gachaStats = this._normalizeGachaStats(this._load(this.gachaStatsKey, {}));
+
     this.load();
   }
 
@@ -899,6 +943,9 @@ export class UserProfileModel {
       if (typeof window !== 'undefined') {
         window.__WHOAREU_ADMIN_MODE__ = true;
         window.dispatchEvent(new CustomEvent('whoareu:admin-unlocked'));
+      }
+      if (this.phaseB && typeof this.checkAndUnlockBadges === 'function') {
+        this.checkAndUnlockBadges('admin_unlocked');
       }
     } else if (!matched) {
       this.isAdmin = false;
@@ -997,6 +1044,20 @@ export class UserProfileModel {
       }
     } catch (_) {}
 
+    let mythicBeatPulse = true;
+    let bgmEnabled = true;
+    let bgmUrl = '';
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const mp = localStorage.getItem('wg_mythic_pulse');
+        if (mp != null) mythicBeatPulse = JSON.parse(mp);
+        const be = localStorage.getItem('wg_bgm_enabled');
+        if (be != null) bgmEnabled = JSON.parse(be);
+        bgmUrl = localStorage.getItem('wg_bgm_url') || '';
+      }
+    } catch (_) {}
+
+    const pb = this.getPhaseBState();
     return {
       provider,
       apiKey,
@@ -1005,7 +1066,41 @@ export class UserProfileModel {
       theme: this.theme || 'dark',
       storyTone: this.storyTone || 'comedy',
       soundOn: this.audioView ? Boolean(this.audioView.on) : true,
-      volume: this.audioView && Number.isFinite(Number(this.audioView.vol)) ? Number(this.audioView.vol) : 0.6
+      volume: this.audioView && Number.isFinite(Number(this.audioView.vol)) ? Number(this.audioView.vol) : 0.6,
+      mythicBeatPulse: Boolean(mythicBeatPulse),
+      bgmEnabled: Boolean(bgmEnabled),
+      bgmUrl,
+      economy: { ...pb.economy, luck_buff: pb.economy.luck_buff ? { ...pb.economy.luck_buff } : null },
+      skill_tree: { sp: pb.skill_tree.sp, nodes: { ...pb.skill_tree.nodes } },
+      check_in: { ...pb.check_in },
+      daily_quests: {
+        dateKey: pb.daily_quests.dateKey,
+        progress: { ...pb.daily_quests.progress },
+        claimed: { ...pb.daily_quests.claimed }
+      },
+      weekly_quests: {
+        weekKey: pb.weekly_quests.weekKey,
+        progress: { ...pb.weekly_quests.progress },
+        claimed: { ...pb.weekly_quests.claimed }
+      },
+      codex_claimed: { ...pb.codex_claimed },
+      badges: {
+        unlocked: { ...(pb.badges?.unlocked || {}) },
+        claimed: { ...(pb.badges?.claimed || {}) },
+        equipped: pb.badges?.equipped || null,
+        stats: {
+          perfectMiniGames: Number(pb.badges?.stats?.perfectMiniGames) || 0,
+          wonMiniGameTypes: Array.isArray(pb.badges?.stats?.wonMiniGameTypes) ? [...pb.badges.stats.wonMiniGameTypes] : [],
+          commonStreak: Number(pb.badges?.stats?.commonStreak) || 0,
+          clashes: Number(pb.badges?.stats?.clashes) || 0,
+          shopPurchases: Number(pb.badges?.stats?.shopPurchases) || 0
+        }
+      },
+      lowFx: Boolean(this.lowFx),
+      gachaStats: this.getGachaStats(),
+      companion: this.companionBotModel && typeof this.companionBotModel.getState === 'function'
+        ? this.companionBotModel.getState()
+        : (this._load('wg_companion_v2', null) || undefined)
     };
   }
 
@@ -1088,6 +1183,98 @@ export class UserProfileModel {
         }
         changed = true;
       }
+    }
+
+    if (typeof settingsObj.mythicBeatPulse === 'boolean') {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('wg_mythic_pulse', JSON.stringify(settingsObj.mythicBeatPulse));
+        }
+      } catch (_) {}
+      changed = true;
+    }
+
+    if (typeof settingsObj.bgmEnabled === 'boolean') {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('wg_bgm_enabled', JSON.stringify(settingsObj.bgmEnabled));
+        }
+      } catch (_) {}
+      changed = true;
+    }
+
+    if (typeof settingsObj.bgmUrl === 'string') {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('wg_bgm_url', settingsObj.bgmUrl);
+        }
+      } catch (_) {}
+      changed = true;
+    }
+
+    // Phase B state hydration / reset
+    const hasPhaseB = (
+      settingsObj.economy !== undefined ||
+      settingsObj.skill_tree !== undefined ||
+      settingsObj.check_in !== undefined ||
+      settingsObj.daily_quests !== undefined ||
+      settingsObj.weekly_quests !== undefined ||
+      settingsObj.codex_claimed !== undefined ||
+      settingsObj.badges !== undefined
+    );
+    if (hasPhaseB) {
+      this.phaseB = normalizePhaseBState({
+        economy: settingsObj.economy !== undefined ? settingsObj.economy : this.phaseB.economy,
+        skill_tree: settingsObj.skill_tree !== undefined ? settingsObj.skill_tree : this.phaseB.skill_tree,
+        check_in: settingsObj.check_in !== undefined ? settingsObj.check_in : this.phaseB.check_in,
+        daily_quests: settingsObj.daily_quests !== undefined ? settingsObj.daily_quests : this.phaseB.daily_quests,
+        weekly_quests: settingsObj.weekly_quests !== undefined ? settingsObj.weekly_quests : this.phaseB.weekly_quests,
+        codex_claimed: settingsObj.codex_claimed !== undefined ? settingsObj.codex_claimed : this.phaseB.codex_claimed,
+        badges: settingsObj.badges !== undefined ? settingsObj.badges : this.phaseB.badges
+      });
+      this._save(this.phaseBKey, this.phaseB);
+      this._notifyPhaseBChange();
+      changed = true;
+    } else if (isReset) {
+      this.phaseB = normalizePhaseBState({});
+      this._save(this.phaseBKey, this.phaseB);
+      this._notifyPhaseBChange();
+      changed = true;
+    }
+
+    if (typeof settingsObj.lowFx === 'boolean') {
+      this.lowFx = settingsObj.lowFx;
+      this._save(this.lowFxKey, this.lowFx);
+      if (typeof document !== 'undefined' && document.body) {
+        document.body.classList.toggle('low-fx', this.lowFx);
+      }
+      changed = true;
+    } else if (isReset) {
+      this.lowFx = false;
+      this._save(this.lowFxKey, false);
+      changed = true;
+    }
+
+    if (settingsObj.gachaStats && typeof settingsObj.gachaStats === 'object') {
+      this.gachaStats = this._normalizeGachaStats(settingsObj.gachaStats);
+      this._save(this.gachaStatsKey, this.gachaStats);
+      changed = true;
+    } else if (isReset) {
+      this.gachaStats = this._normalizeGachaStats({});
+      this._save(this.gachaStatsKey, this.gachaStats);
+      changed = true;
+    }
+
+    if (settingsObj.companion && typeof settingsObj.companion === 'object') {
+      if (this.companionBotModel && typeof this.companionBotModel.applyRemoteState === 'function') {
+        this.companionBotModel.applyRemoteState(settingsObj.companion);
+      } else {
+        this._save('wg_companion_v2', settingsObj.companion);
+      }
+      changed = true;
+    } else if (isReset && this.companionBotModel && typeof this.companionBotModel.resetState === 'function') {
+      this.companionBotModel.resetState();
+      changed = true;
     }
 
     return changed;
@@ -1384,7 +1571,7 @@ export class UserProfileModel {
           if (invChanged) changed = true;
         }
 
-        // 5. Hydrate Saved Settings (provider, apiKey, model, lang, theme, storyTone, audio)
+        // 5. Hydrate Saved Settings (provider, apiKey, model, lang, theme, storyTone, audio, Phase B)
         const remoteSettings = data.settings && typeof data.settings === 'object'
           ? data.settings
           : (data.settings_json && typeof data.settings_json === 'object' ? data.settings_json : null);
@@ -1638,6 +1825,648 @@ export class UserProfileModel {
     this.storyTone = allowed.includes(tone) ? tone : 'comedy';
     this._save(this.toneKey, this.storyTone);
     return this.storyTone;
+  }
+
+  // =========================================================================
+  // PHASE B: ECONOMY, SKILL TREE (SP), HEARTS, CHECK-IN, QUESTS & CODEX
+  // =========================================================================
+
+  onPhaseBChange(fn) {
+    if (typeof fn === 'function') this._phaseBListeners.push(fn);
+  }
+
+  _notifyPhaseBChange() {
+    this._phaseBListeners.forEach(fn => {
+      try { fn(this.phaseB); } catch (_) {}
+    });
+  }
+
+  _savePhaseB(immediateSync = false) {
+    this._save(this.phaseBKey, this.phaseB);
+    this._notifyPhaseBChange();
+    if (immediateSync) {
+      this.syncStateToRemote().catch(() => {});
+    } else {
+      this.scheduleSyncState();
+    }
+  }
+
+  getPhaseBState(now = new Date()) {
+    this.ensureQuestResets(now);
+    return this.phaseB;
+  }
+
+  ensureQuestResets(now = new Date()) {
+    const dateKey = getLocalDateKey(now);
+    const weekKey = getISOWeekKey(now);
+    let changed = false;
+    if (!this.phaseB.daily_quests || this.phaseB.daily_quests.dateKey !== dateKey) {
+      this.phaseB.daily_quests = defaultDailyQuestsState(dateKey);
+      changed = true;
+    }
+    if (!this.phaseB.weekly_quests || this.phaseB.weekly_quests.weekKey !== weekKey) {
+      this.phaseB.weekly_quests = defaultWeeklyQuestsState(weekKey);
+      changed = true;
+    }
+    if (changed) {
+      this._save(this.phaseBKey, this.phaseB);
+    }
+    return changed;
+  }
+
+  // --- Skill Tree ---
+  getSkillTree() {
+    return this.phaseB.skill_tree || defaultSkillTreeState();
+  }
+
+  getUnspentSP() {
+    return Math.max(0, Math.floor(Number(this.phaseB.skill_tree?.sp) || 0));
+  }
+
+  getSkillLevel(nodeId) {
+    return Math.max(0, Math.min(5, Math.floor(Number(this.phaseB.skill_tree?.nodes?.[nodeId]) || 0)));
+  }
+
+  addSP(amount = 1, immediateSync = false) {
+    const n = Math.max(0, Math.floor(Number(amount) || 0));
+    if (n <= 0) return this.getUnspentSP();
+    this.phaseB.skill_tree.sp = this.getUnspentSP() + n;
+    this._savePhaseB(immediateSync);
+    return this.phaseB.skill_tree.sp;
+  }
+
+  upgradeSkillNode(nodeId) {
+    const branch = SKILL_BRANCHES.find(b => b.id === nodeId);
+    if (!branch) return { success: false, error: 'Unknown skill branch' };
+    const currentLv = this.getSkillLevel(nodeId);
+    if (currentLv >= branch.maxLevel) return { success: false, error: 'Already at max level' };
+    if (this.getUnspentSP() < 1) return { success: false, error: 'Not enough SP' };
+
+    this.phaseB.skill_tree.sp -= 1;
+    this.phaseB.skill_tree.nodes[nodeId] = currentLv + 1;
+
+    // If Heart Fortitude reaches Lv 2 or Lv 4, also grant +1 immediate Heart
+    if (nodeId === 'heart' && (currentLv + 1 === 2 || currentLv + 1 === 4)) {
+      const maxH = this.getMaxHearts();
+      this.phaseB.economy.hearts = Math.min(maxH, this.getHearts() + 1);
+    }
+
+    this._savePhaseB(false);
+    this.checkAndUnlockBadges('skill_upgrade', { nodeId, level: currentLv + 1 });
+    return { success: true, nodeId, level: currentLv + 1, sp: this.phaseB.skill_tree.sp };
+  }
+
+  // Strictly capped at +10% max regardless of level
+  getLuckSkillBonus() {
+    const lv = this.getSkillLevel('luck');
+    return Math.min(LUCK_SKILL_MAX_BONUS, Math.max(0, lv * 2));
+  }
+
+  getAntiDupBonusPct() {
+    const lv = this.getSkillLevel('memory');
+    return Math.min(25, Math.max(0, lv * 5));
+  }
+
+  getEconomyDiscountPct() {
+    const lv = this.getSkillLevel('economy');
+    return Math.min(15, Math.max(0, lv * 3));
+  }
+
+  getStoryGemBonusPct() {
+    const lv = this.getSkillLevel('economy');
+    return Math.min(25, Math.max(0, lv * 5));
+  }
+
+  // Bot Mastery Skill Tree Branch #5: 15% -> 30% -> 45% -> 60% -> 75% -> 90%
+  getBotInterventionChance() {
+    const lv = this.getSkillLevel('bot_mastery');
+    const table = [15, 30, 45, 60, 75, 90];
+    return table[Math.max(0, Math.min(5, lv))];
+  }
+
+  // --- Low-FX / Battery Saver Mode ---
+  isLowFx() {
+    return Boolean(this.lowFx);
+  }
+
+  setLowFx(flag) {
+    this.lowFx = Boolean(flag);
+    this._save(this.lowFxKey, this.lowFx);
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.toggle('low-fx', this.lowFx);
+    }
+    this.scheduleSyncState();
+    return this.lowFx;
+  }
+
+  // --- Personal Gacha History & Stats ---
+  _normalizeGachaStats(raw = {}) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const counts = src.counts && typeof src.counts === 'object' ? src.counts : {};
+    return {
+      totalPulls: Math.max(0, Math.floor(Number(src.totalPulls) || 0)),
+      counts: {
+        common: Math.max(0, Math.floor(Number(counts.common) || 0)),
+        mid: Math.max(0, Math.floor(Number(counts.mid) || 0)),
+        rare: Math.max(0, Math.floor(Number(counts.rare) || 0)),
+        myth: Math.max(0, Math.floor(Number(counts.myth) || 0))
+      },
+      currentCommonStreak: Math.max(0, Math.floor(Number(src.currentCommonStreak) || 0)),
+      longestCommonStreak: Math.max(0, Math.floor(Number(src.longestCommonStreak) || 0)),
+      highestMatch: src.highestMatch && typeof src.highestMatch === 'object' && src.highestMatch.name
+        ? {
+            name: String(src.highestMatch.name).slice(0, 100),
+            score: Math.max(0, Math.min(100, Number(src.highestMatch.score) || 0)),
+            tier: String(src.highestMatch.tier || 'common')
+          }
+        : null,
+      history: Array.isArray(src.history)
+        ? src.history.slice(0, 20).map(h => ({
+            name: String(h.name || '?').slice(0, 100),
+            tier: String(h.tier || 'common'),
+            score: Math.max(0, Math.min(100, Number(h.score) || 0)),
+            ts: Number(h.ts) || Date.now()
+          }))
+        : []
+    };
+  }
+
+  recordPullStats(card) {
+    if (!card || !card.name) return this.getGachaStats();
+    const st = this._normalizeGachaStats(this.gachaStats);
+    const rawTier = String(card.tier || 'common').toLowerCase();
+    const tier = rawTier === 'mythic' ? 'myth' : (['common', 'mid', 'rare', 'myth'].includes(rawTier) ? rawTier : 'common');
+    const score = Math.max(0, Math.min(100, Number(card.score) || 0));
+
+    st.totalPulls += 1;
+    st.counts[tier] = (st.counts[tier] || 0) + 1;
+
+    if (tier === 'common') {
+      st.currentCommonStreak += 1;
+      if (st.currentCommonStreak > st.longestCommonStreak) {
+        st.longestCommonStreak = st.currentCommonStreak;
+      }
+    } else {
+      st.currentCommonStreak = 0;
+    }
+
+    if (!st.highestMatch || score >= st.highestMatch.score) {
+      st.highestMatch = { name: String(card.name).slice(0, 100), score, tier };
+    }
+
+    st.history.unshift({
+      name: String(card.name).slice(0, 100),
+      tier,
+      score,
+      ts: Date.now()
+    });
+    st.history = st.history.slice(0, 20);
+
+    this.gachaStats = st;
+    this._save(this.gachaStatsKey, st);
+    return this.getGachaStats();
+  }
+
+  getGachaStats() {
+    const st = this._normalizeGachaStats(this.gachaStats);
+    const total = st.totalPulls || 0;
+    return {
+      ...st,
+      rarePct: total > 0 ? Number(((st.counts.rare / total) * 100).toFixed(1)) : 0,
+      mythPct: total > 0 ? Number(((st.counts.myth / total) * 100).toFixed(1)) : 0
+    };
+  }
+
+  // --- Economy: Tickets, Luck Charms, Heart Potions, Hearts ---
+  getTicketsX10() {
+    return Math.max(0, Math.floor(Number(this.phaseB.economy?.tickets_x10) || 0));
+  }
+
+  addTicketsX10(n = 1) {
+    const amt = Math.max(0, Math.floor(Number(n) || 0));
+    this.phaseB.economy.tickets_x10 = this.getTicketsX10() + amt;
+    this._savePhaseB(false);
+    return this.phaseB.economy.tickets_x10;
+  }
+
+  consumeTicketX10() {
+    if (this.getTicketsX10() < 1) return false;
+    this.phaseB.economy.tickets_x10 -= 1;
+    this._savePhaseB(false);
+    return true;
+  }
+
+  getTicketX10Price(qty = 1) {
+    const discountPct = this.getEconomyDiscountPct();
+    const unit = Math.max(1, Math.round(TICKET_X10_BASE_PRICE * (1 - discountPct / 100)));
+    return unit * Math.max(1, Math.floor(Number(qty) || 1));
+  }
+
+  getLuckBuff() {
+    const b = this.phaseB.economy?.luck_buff;
+    if (!b || Number(b.remainingSpins) <= 0 || Number(b.bonusPct) <= 0) return null;
+    return { ...b };
+  }
+
+  getTotalLuckBonus() {
+    const buff = this.getLuckBuff();
+    return this.getLuckSkillBonus() + (buff ? Number(buff.bonusPct) || 0 : 0);
+  }
+
+  activateLuckCharm(charmId) {
+    const item = SHOP_ITEMS[charmId];
+    if (!item || !item.luckBonus || !item.spins) return null;
+    this.phaseB.economy.luck_buff = {
+      id: item.id,
+      nameVi: item.nameVi,
+      nameEn: item.nameEn,
+      bonusPct: item.luckBonus,
+      remainingSpins: item.spins
+    };
+    this._savePhaseB(false);
+    return this.getLuckBuff();
+  }
+
+  consumeLuckBuffSpins(count = 1) {
+    const b = this.phaseB.economy?.luck_buff;
+    if (!b) return null;
+    const dec = Math.max(1, Math.floor(Number(count) || 1));
+    b.remainingSpins = Math.max(0, (Number(b.remainingSpins) || 0) - dec);
+    if (b.remainingSpins <= 0) {
+      this.phaseB.economy.luck_buff = null;
+    }
+    this._savePhaseB(false);
+    return this.getLuckBuff();
+  }
+
+  getHeartPotions() {
+    return Math.max(0, Math.floor(Number(this.phaseB.economy?.heart_potions) || 0));
+  }
+
+  addHeartPotions(n = 1) {
+    const amt = Math.max(0, Math.floor(Number(n) || 0));
+    this.phaseB.economy.heart_potions = this.getHeartPotions() + amt;
+    this._savePhaseB(false);
+    return this.phaseB.economy.heart_potions;
+  }
+
+  getMaxHearts() {
+    const lv = this.getSkillLevel('heart');
+    return BASE_MAX_HEARTS + (lv >= 2 ? 1 : 0) + (lv >= 4 ? 1 : 0);
+  }
+
+  getHearts() {
+    const maxH = this.getMaxHearts();
+    const h = this.phaseB.economy?.hearts;
+    if (h === undefined || h === null) return maxH;
+    return Math.max(0, Math.min(maxH, Math.floor(Number(h))));
+  }
+
+  deductHeart() {
+    const next = Math.max(0, this.getHearts() - 1);
+    this.phaseB.economy.hearts = next;
+    this._savePhaseB(false);
+    return next;
+  }
+
+  restoreHeart(n = 1) {
+    const maxH = this.getMaxHearts();
+    const next = Math.min(maxH, this.getHearts() + Math.max(1, Math.floor(Number(n) || 1)));
+    this.phaseB.economy.hearts = next;
+    this._savePhaseB(false);
+    return next;
+  }
+
+  useHeartPotion({ allowDirectBuy = false } = {}) {
+    const maxH = this.getMaxHearts();
+    if (this.getHearts() >= maxH) {
+      return { success: false, error: 'hearts_full' };
+    }
+    if (this.getHeartPotions() >= 1) {
+      this.phaseB.economy.heart_potions -= 1;
+      this.phaseB.economy.hearts = Math.min(maxH, this.getHearts() + 1);
+      this._savePhaseB(false);
+      return { success: true, source: 'inventory', hearts: this.phaseB.economy.hearts, potions: this.phaseB.economy.heart_potions };
+    }
+    if (allowDirectBuy) {
+      if (this.getGems() < HEART_POTION_PRICE) {
+        return { success: false, error: 'not_enough_gems' };
+      }
+      this.deductGems(HEART_POTION_PRICE);
+      this.phaseB.economy.hearts = Math.min(maxH, this.getHearts() + 1);
+      this.trackQuestEvent('shop_or_export', 1);
+      this._savePhaseB(false);
+      return { success: true, source: 'bought', hearts: this.phaseB.economy.hearts, cost: HEART_POTION_PRICE };
+    }
+    return { success: false, error: 'no_potion' };
+  }
+
+  buyShopItem(itemId, qty = 1) {
+    const count = Math.max(1, Math.floor(Number(qty) || 1));
+    const item = SHOP_ITEMS[itemId];
+    if (!item) return { success: false, error: 'Unknown item' };
+
+    const totalCost = itemId === 'ticket_x10'
+      ? this.getTicketX10Price(count)
+      : item.price * count;
+
+    if (this.getGems() < totalCost) {
+      return { success: false, error: 'not_enough_gems', cost: totalCost };
+    }
+
+    this.deductGems(totalCost);
+    if (itemId === 'ticket_x10') {
+      this.phaseB.economy.tickets_x10 = this.getTicketsX10() + count;
+    } else if (item.luckBonus && item.spins) {
+      this.activateLuckCharm(itemId);
+    } else if (itemId === 'heart_potion') {
+      this.phaseB.economy.heart_potions = this.getHeartPotions() + count;
+    }
+
+    this.trackQuestEvent('shop_or_export', 1);
+    this.checkAndUnlockBadges('shop_purchase', { itemId, qty: count });
+    this._savePhaseB(false);
+    return { success: true, itemId, qty: count, cost: totalCost };
+  }
+
+  // --- 7-Day Check-In ---
+  getCheckInState() {
+    return this.phaseB.check_in || defaultCheckInState();
+  }
+
+  canClaimCheckIn(now = new Date()) {
+    const today = getLocalDateKey(now);
+    return this.getCheckInState().lastCheckInDate !== today;
+  }
+
+  claimCheckIn(now = new Date()) {
+    const today = getLocalDateKey(now);
+    const ci = this.getCheckInState();
+    if (ci.lastCheckInDate === today) {
+      return { success: false, error: 'already_claimed', streakDay: ci.streakDay, lastCheckInDate: ci.lastCheckInDate };
+    }
+
+    let nextStreak = 1;
+    if (ci.lastCheckInDate && isConsecutiveDay(ci.lastCheckInDate, today)) {
+      nextStreak = ci.streakDay >= 7 ? 1 : ci.streakDay + 1;
+    }
+
+    this.phaseB.check_in = {
+      lastCheckInDate: today,
+      streakDay: nextStreak
+    };
+
+    const reward = CHECK_IN_REWARDS[nextStreak - 1] || CHECK_IN_REWARDS[0];
+    if (reward.gems) this.addGems(reward.gems);
+    if (reward.charm) this.activateLuckCharm(reward.charm);
+    if (reward.heartPotions) this.phaseB.economy.heart_potions = this.getHeartPotions() + reward.heartPotions;
+    if (reward.tickets) this.phaseB.economy.tickets_x10 = this.getTicketsX10() + reward.tickets;
+    if (reward.sp) this.phaseB.skill_tree.sp = this.getUnspentSP() + reward.sp;
+
+    this.ensureQuestResets(now);
+    this.phaseB.weekly_quests.progress.weekly_checkin_5 = Math.min(
+      5,
+      (Number(this.phaseB.weekly_quests.progress.weekly_checkin_5) || 0) + 1
+    );
+
+    this._savePhaseB(false);
+    this.checkAndUnlockBadges('checkin', { streakDay: nextStreak });
+    return { success: true, streakDay: nextStreak, reward, lastCheckInDate: today };
+  }
+
+  // --- Daily & Weekly Quests ---
+  trackQuestEvent(eventType, amount = 1, now = new Date()) {
+    this.ensureQuestResets(now);
+    const inc = Math.max(1, Math.floor(Number(amount) || 1));
+    const dq = this.phaseB.daily_quests.progress;
+    const wq = this.phaseB.weekly_quests.progress;
+
+    if (eventType === 'spin') {
+      dq.daily_spin_1 = (Number(dq.daily_spin_1) || 0) + inc;
+      wq.weekly_spin_10 = (Number(wq.weekly_spin_10) || 0) + inc;
+    } else if (eventType === 'story') {
+      dq.daily_story_1 = (Number(dq.daily_story_1) || 0) + inc;
+      wq.weekly_story_3 = (Number(wq.weekly_story_3) || 0) + inc;
+    } else if (eventType === 'shop_or_export') {
+      dq.daily_shop_or_export = (Number(dq.daily_shop_or_export) || 0) + inc;
+    } else if (eventType === 'checkin') {
+      wq.weekly_checkin_5 = (Number(wq.weekly_checkin_5) || 0) + inc;
+    }
+
+    this._savePhaseB(false);
+  }
+
+  claimDailyQuest(questId, now = new Date()) {
+    this.ensureQuestResets(now);
+    const def = DAILY_QUEST_DEFS.find(q => q.id === questId);
+    if (!def) return { success: false, error: 'Unknown daily quest' };
+    if (this.phaseB.daily_quests.claimed[questId]) return { success: false, error: 'already_claimed' };
+    const prog = Number(this.phaseB.daily_quests.progress[questId]) || 0;
+    if (prog < def.target) return { success: false, error: 'not_completed' };
+
+    this.phaseB.daily_quests.claimed[questId] = true;
+    if (def.rewardGems) this.addGems(def.rewardGems);
+    this._savePhaseB(false);
+    return { success: true, questId, reward: def };
+  }
+
+  claimWeeklyQuest(questId, now = new Date()) {
+    this.ensureQuestResets(now);
+    const def = WEEKLY_QUEST_DEFS.find(q => q.id === questId);
+    if (!def) return { success: false, error: 'Unknown weekly quest' };
+    if (this.phaseB.weekly_quests.claimed[questId]) return { success: false, error: 'already_claimed' };
+    const prog = Number(this.phaseB.weekly_quests.progress[questId]) || 0;
+    if (prog < def.target) return { success: false, error: 'not_completed' };
+
+    this.phaseB.weekly_quests.claimed[questId] = true;
+    if (def.rewardGems) this.addGems(def.rewardGems);
+    if (def.rewardSp) this.phaseB.skill_tree.sp = this.getUnspentSP() + def.rewardSp;
+    if (def.rewardCharm) this.activateLuckCharm(def.rewardCharm);
+    if (def.rewardTickets) this.phaseB.economy.tickets_x10 = this.getTicketsX10() + def.rewardTickets;
+
+    this._savePhaseB(false);
+    return { success: true, questId, reward: def };
+  }
+
+  hasUnclaimedQuestBadge(now = new Date()) {
+    this.ensureQuestResets(now);
+    if (this.canClaimCheckIn(now)) return true;
+    for (const q of DAILY_QUEST_DEFS) {
+      if (!this.phaseB.daily_quests.claimed[q.id] && (Number(this.phaseB.daily_quests.progress[q.id]) || 0) >= q.target) {
+        return true;
+      }
+    }
+    for (const q of WEEKLY_QUEST_DEFS) {
+      if (!this.phaseB.weekly_quests.claimed[q.id] && (Number(this.phaseB.weekly_quests.progress[q.id]) || 0) >= q.target) {
+        return true;
+      }
+    }
+    if (this.hasUnclaimedBadge()) return true;
+    return false;
+  }
+
+  // --- Codex ---
+  getCodexClaimed() {
+    return this.phaseB.codex_claimed || {};
+  }
+
+  claimCodexSet(setId, rewardGems = 0, rewardSp = 0) {
+    if (!setId) return { success: false, error: 'Invalid setId' };
+    if (this.phaseB.codex_claimed[setId]) return { success: false, error: 'already_claimed' };
+    this.phaseB.codex_claimed[setId] = true;
+    if (rewardGems > 0) this.addGems(rewardGems);
+    if (rewardSp > 0) this.phaseB.skill_tree.sp = this.getUnspentSP() + rewardSp;
+    this._savePhaseB(false);
+    return { success: true, setId, rewardGems, rewardSp };
+  }
+
+  // --- Badges / Achievements (20 Badges across 5 tiers) ---
+  getBadgesState() {
+    if (!this.phaseB.badges || typeof this.phaseB.badges !== 'object') {
+      this.phaseB.badges = defaultBadgesState();
+    }
+    return this.phaseB.badges;
+  }
+
+  getEquippedBadge() {
+    const id = this.getBadgesState().equipped;
+    if (!id) return null;
+    return BADGE_MAP.get(id) || null;
+  }
+
+  equipBadge(badgeId) {
+    const bs = this.getBadgesState();
+    if (!badgeId) {
+      bs.equipped = null;
+      this._savePhaseB(false);
+      return { success: true, equipped: null };
+    }
+    if (!bs.unlocked[badgeId]) {
+      return { success: false, error: 'badge_locked' };
+    }
+    bs.equipped = badgeId;
+    this._savePhaseB(false);
+    return { success: true, equipped: badgeId, badge: BADGE_MAP.get(badgeId) || null };
+  }
+
+  claimBadgeReward(badgeId) {
+    const bs = this.getBadgesState();
+    const badge = BADGE_MAP.get(badgeId);
+    if (!badge) return { success: false, error: 'unknown_badge' };
+    if (!bs.unlocked[badgeId]) return { success: false, error: 'badge_locked' };
+    if (bs.claimed[badgeId]) return { success: false, error: 'already_claimed' };
+
+    bs.claimed[badgeId] = true;
+    const r = badge.reward || {};
+    if (r.gems) this.addGems(r.gems);
+    if (r.sp) this.phaseB.skill_tree.sp = this.getUnspentSP() + r.sp;
+    if (r.tickets_x10) this.phaseB.economy.tickets_x10 = this.getTicketsX10() + r.tickets_x10;
+    if (r.luck_charm) this.activateLuckCharm(r.luck_charm);
+
+    this._savePhaseB(false);
+    return { success: true, badgeId, reward: r, badge };
+  }
+
+  hasUnclaimedBadge() {
+    const bs = this.getBadgesState();
+    return Object.keys(bs.unlocked).some(id => !bs.claimed[id]);
+  }
+
+  /**
+   * Evaluate and unlock eligible badges based on eventType + payload + live state.
+   * Returns an array of newly unlocked badge objects.
+   */
+  checkAndUnlockBadges(eventType = '', payload = {}) {
+    const bs = this.getBadgesState();
+    const st = bs.stats;
+    const newlyUnlocked = [];
+
+    const unlock = id => {
+      if (!BADGE_MAP.has(id) || bs.unlocked[id]) return;
+      bs.unlocked[id] = Date.now();
+      newlyUnlocked.push(BADGE_MAP.get(id));
+    };
+
+    // Update event stats
+    if (eventType === 'shop_purchase') {
+      st.shopPurchases = (Number(st.shopPurchases) || 0) + 1;
+      unlock('first_shop');
+    } else if (eventType === 'export') {
+      unlock('first_export');
+    } else if (eventType === 'ticket_x10') {
+      unlock('first_ticket_x10');
+    } else if (eventType === 'clash') {
+      st.clashes = (Number(st.clashes) || 0) + 1;
+      unlock('first_clash');
+    } else if (eventType === 'story_complete') {
+      unlock('first_story');
+    } else if (eventType === 'bad_ending') {
+      unlock('bad_ending_0_hearts');
+    } else if (eventType === 'admin_unlocked') {
+      unlock('unlock_admin_mode');
+    } else if (eventType === 'minigame_win') {
+      if (payload.gameKey) {
+        const set = new Set(Array.isArray(st.wonMiniGameTypes) ? st.wonMiniGameTypes : []);
+        set.add(String(payload.gameKey));
+        st.wonMiniGameTypes = [...set];
+        if (st.wonMiniGameTypes.length >= 6) unlock('win_all_6_minigames');
+      }
+      if (!payload.lostHeart) {
+        st.perfectMiniGames = (Number(st.perfectMiniGames) || 0) + 1;
+        if (st.perfectMiniGames >= 5) unlock('minigame_5_perfect');
+      }
+    } else if (eventType === 'spin' || eventType === 'pull') {
+      unlock('first_spin');
+      const card = payload.card || null;
+      const tier = String(payload.tier || (card && card.tier) || '').toLowerCase();
+      const score = Number(payload.score ?? (card && card.score) ?? 0);
+
+      if (tier === 'common') {
+        st.commonStreak = (Number(st.commonStreak) || 0) + 1;
+        if (st.commonStreak >= 5) unlock('common_streak_5');
+      } else if (tier) {
+        st.commonStreak = 0;
+      }
+
+      if (tier === 'rare') unlock('first_rare');
+      if (tier === 'myth' || tier === 'mythic' || Boolean(card && card.isLimitCard)) unlock('first_mythic');
+      if (Boolean(card && card.isSecretRecipe)) unlock('secret_recipe');
+      if (score >= 95) unlock('pull_95_match');
+    }
+
+    // Live-state checks (always evaluated)
+    if (this.getTotalSpins() >= 1) unlock('first_spin');
+    if (this.getTotalExports() >= 1) unlock('first_export');
+    if (st.shopPurchases >= 1) unlock('first_shop');
+    if (st.clashes >= 1) unlock('first_clash');
+    if (this.getCheckInState().streakDay >= 3) unlock('checkin_3');
+    if (this.getCheckInState().streakDay >= 7) unlock('checkin_7');
+    if (this.getSkillLevel('luck') >= 5) unlock('max_luck_skill');
+    const totalSkillLv = ['luck', 'memory', 'economy', 'heart']
+      .reduce((sum, k) => sum + this.getSkillLevel(k), 0);
+    if (totalSkillLv >= 3) unlock('skill_3');
+    if (this.isAdmin) unlock('unlock_admin_mode');
+    if (this.inventoryModel && typeof this.inventoryModel.getItems === 'function') {
+      const uniqueNames = new Set(
+        this.inventoryModel.getItems()
+          .map(it => it && it.card && String(it.card.name || '').toLowerCase().trim())
+          .filter(Boolean)
+      );
+      if (uniqueNames.size >= 15) unlock('own_15_cards');
+    }
+
+    if (newlyUnlocked.length > 0) {
+      this._savePhaseB(false);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        newlyUnlocked.forEach(badge => {
+          try {
+            window.dispatchEvent(new CustomEvent('way:badge-unlocked', { detail: { badge } }));
+          } catch (_) {}
+        });
+      }
+    }
+
+    return newlyUnlocked;
   }
 
   getStoryTone() {

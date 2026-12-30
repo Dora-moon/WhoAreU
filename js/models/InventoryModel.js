@@ -79,6 +79,40 @@ export class InventoryModel {
     return false;
   }
 
+  removeItem(cardId, { syncRemote = true } = {}) {
+    if (!cardId) return null;
+    const idx = this.items.findIndex(e => e.id === cardId || e.card_id === cardId);
+    if (idx < 0) return null;
+    const [removed] = this.items.splice(idx, 1);
+    this._save();
+    if (syncRemote) {
+      const targetId = removed.card_id || removed.id || cardId;
+      this.deleteCardFromRemote(targetId).catch(() => {});
+    }
+    return removed;
+  }
+
+  async deleteCardFromRemote(cardId) {
+    if (typeof fetch === 'undefined' || !cardId) return null;
+    const userId = this.getUserId();
+    if (!userId) return null;
+    try {
+      const resp = await fetch('/api/sync-state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          action: 'delete_card',
+          cardId: String(cardId)
+        })
+      });
+      if (!resp.ok) return null;
+      return await resp.json();
+    } catch (_) {
+      return null;
+    }
+  }
+
   clear() {
     this.items = [];
     this._save();

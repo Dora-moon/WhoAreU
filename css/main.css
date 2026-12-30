@@ -129,6 +129,73 @@ body.chaos .top h1 {
   transform: scale(1.02);
 }
 
+.brand-logo-img {
+  height: 52px;
+  width: auto;
+  object-fit: contain;
+  border-radius: 12px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  filter: drop-shadow(0 4px 12px rgba(255, 215, 0, 0.25));
+  flex-shrink: 0;
+  display: block;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.brand-title {
+  margin: 0;
+  font-family: 'Be Vietnam Pro', 'Playfair Display', sans-serif;
+  font-size: clamp(1.22rem, 2.6vw, 1.65rem);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.brand-way {
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  background: linear-gradient(135deg, #ffe066 0%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.brand-sep {
+  color: var(--muted);
+  opacity: 0.65;
+  font-weight: 400;
+}
+
+.brand-full {
+  font-family: 'Playfair Display', 'Be Vietnam Pro', Georgia, serif;
+  font-weight: 600;
+  font-size: 0.8em;
+  color: var(--ink-contrast);
+  opacity: 0.92;
+  letter-spacing: 0.01em;
+}
+
+.brand-sub {
+  margin: 0;
+  font-family: 'Be Vietnam Pro', sans-serif;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
 .logo-ico {
   font-size: 2.3rem;
   display: inline-block;
@@ -155,9 +222,10 @@ h1 {
 
 .tools {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: center;
   flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 /* Cartoon Icon Buttons (Top Navigation) */
@@ -371,6 +439,12 @@ footer {
   .top {
     padding: 10px 14px;
   }
+  .brand-logo-img {
+    height: 44px;
+  }
+  .brand-title {
+    font-size: 1.15rem;
+  }
   .tools {
     justify-content: flex-start;
   }
@@ -379,7 +453,32 @@ footer {
 @media (prefers-reduced-motion: reduce) {
   .pull,
   .typing::after,
-  body.shake main {
+  body.shake main,
+  .companion-bot,
+  .companion-bot * {
     animation: none !important;
   }
+}
+
+/* ==========================================================================
+   Low-FX / Battery Saver Mode (body.low-fx)
+   ========================================================================== */
+body.low-fx #confetti {
+  display: none !important;
+}
+
+body.low-fx .companion-bot,
+body.low-fx .companion-bot .bot-fab-btn,
+body.low-fx .companion-bot .bot-notes span,
+body.low-fx .pull,
+body.low-fx .mythic-beat-pulse,
+body.low-fx .aura-ring,
+body.low-fx *::before,
+body.low-fx *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+body.low-fx .companion-bot .bot-notes {
+  display: none !important;
 }

@@ -5,19 +5,20 @@
  */
 
 import { SECRET_RECIPES } from '../data/SecretRecipes.js';
+import { computeCandidateSelectionWeight, getCandidateSelectionKey } from './ScoringEngine.js';
 
 export const DEFAULT_RARITY_WEIGHTS = Object.freeze({
-  myth: 0.8,   // ~0.8% Mythic
-  rare: 5.0,   // ~5.0% Rare baseline
-  mid: 20.2,   // ~20.2% Mid
-  common: 74.0 // ~74.0% Common
+  myth: 2,     // 2% Mythic
+  rare: 12,    // 12% Rare baseline
+  mid: 28,     // 28% Mid
+  common: 58   // 58% Common
 });
 
 export const RARITY_WEIGHTS = {
-  myth: 0.8,
-  rare: 5.0,
-  mid: 20.2,
-  common: 74.0
+  myth: 2,
+  rare: 12,
+  mid: 28,
+  common: 58
 };
 
 export const ADMIN_RATES_KEY = 'wg_admin_rates_v1';
@@ -92,12 +93,133 @@ export class GachaModel {
     return { ...DEFAULT_RARITY_WEIGHTS };
   }
 
+  /**
+   * Normalized Rarity Drop Table with Luck & Soft/Hard Pity.
+   * - Base rates: common 58%, mid 28%, rare 12%, myth 2% (sum = 100%).
+   * - skillLuckPct strictly capped at 10 (0..10).
+   * - Shifts probability mass from common (and mid if common bottoms out)
+   *   into rare (+0.75 * shift) and myth (+0.25 * shift).
+   * - Soft Pity: pityCounter === 8 adds +18% to rare+, pityCounter === 9 adds +36%.
+   * - Hard Pity: pityCounter >= 10 forces rare/myth (100% combined).
+   * Always guarantees every rate >= 0 and exact sum === 100.
+   */
+  getEffectiveRarityRates({ skillLuckPct = 0, charmLuckPct = 0, pityCounter = 0 } = {}) {
+    const base = {
+      common: DEFAULT_RARITY_WEIGHTS.common,
+      mid: DEFAULT_RARITY_WEIGHTS.mid,
+      rare: DEFAULT_RARITY_WEIGHTS.rare,
+      myth: DEFAULT_RARITY_WEIGHTS.myth
+    };
+
+    const cappedSkillLuck = Math.max(0, Math.min(10, Number(skillLuckPct) || 0));
+    const safeCharmLuck = Math.max(0, Number(charmLuckPct) || 0);
+    const totalLuck = cappedSkillLuck + safeCharmLuck;
+    const pity = Math.max(0, Math.floor(Number(pityCounter) || 0));
+
+    // Hard Pity: force 100% Rare+ preserving Rare/Myth ratio after luck bonus
+    if (pity >= PITY_MAX) {
+      const rareRaw = base.rare + 0.75 * totalLuck;
+      const mythRaw = base.myth + 0.25 * totalLuck;
+      const rpTotal = rareRaw + mythRaw;
+      const rare = rpTotal > 0 ? +((rareRaw / rpTotal) * 100).toFixed(4) : 85;
+      const myth = +(100 - rare).toFixed(4);
+      return { common: 0, mid: 0, rare, myth };
+    }
+
+    const softPityBonus = pity === 9 ? 36 : pity === 8 ? 18 : 0;
+    const totalShift = totalLuck + softPityBonus;
+
+    let common = base.common;
+    let mid = base.mid;
+    let rare = base.rare;
+    let myth = base.myth;
+
+    if (totalShift > 0) {
+      const maxAvailableShift = common + mid;
+      const appliedShift = Math.min(totalShift, maxAvailableShift);
+
+      // Pull from common first, then mid if common bottoms out
+      const fromCommon = Math.min(common, appliedShift);
+      common -= fromCommon;
+      const fromMid = Math.min(mid, appliedShift - fromCommon);
+      mid -= fromMid;
+
+      rare += 0.75 * appliedShift;
+      myth += 0.25 * appliedShift;
+    }
+
+    // Clamp & normalize so all rates >= 0 and sum === 100
+    common = Math.max(0, common);
+    mid = Math.max(0, mid);
+    rare = Math.max(0, rare);
+    myth = Math.max(0, myth);
+
+    const sum = common + mid + rare + myth;
+    if (sum <= 0) return { ...base };
+
+    common = +((common / sum) * 100).toFixed(4);
+    mid = +((mid / sum) * 100).toFixed(4);
+    rare = +((rare / sum) * 100).toFixed(4);
+    myth = +(100 - common - mid - rare).toFixed(4);
+    if (myth < 0) {
+      common = Math.max(0, +(common + myth).toFixed(4));
+      myth = 0;
+    }
+
+    return { common, mid, rare, myth };
+  }
+
+  getCurrentLuckBreakdown() {
+    const pm = this.userProfileModel;
+    const skillLuckPct = pm && typeof pm.getLuckSkillBonus === 'function'
+      ? Math.max(0, Math.min(10, Number(pm.getLuckSkillBonus()) || 0))
+      : 0;
+    const buff = pm && typeof pm.getLuckBuff === 'function' ? pm.getLuckBuff() : null;
+    const charmLuckPct = buff ? Math.max(0, Number(buff.bonusPct) || 0) : 0;
+    return {
+      skillLuckPct,
+      charmLuckPct,
+      totalLuck: skillLuckPct + charmLuckPct,
+      charmSpinsLeft: buff ? Number(buff.remainingSpins) || 0 : 0
+    };
+  }
+
+  /**
+   * Live summary helper for UI & Companion Bot showing exact current % drop rates
+   * including active Skill Tree Luck, Charm Luck, and Soft/Hard Pity state.
+   */
+  getCurrentOddsDisplay() {
+    const { skillLuckPct, charmLuckPct, totalLuck, charmSpinsLeft } = this.getCurrentLuckBreakdown();
+    const pityCounter = this.getPity();
+    const softPityBonus = pityCounter === 9 ? 36 : pityCounter === 8 ? 18 : 0;
+    const isHardPity = pityCounter >= PITY_MAX;
+    const rates = this.getEffectiveRarityRates({ skillLuckPct, charmLuckPct, pityCounter });
+
+    return {
+      rates,
+      baseRates: { ...DEFAULT_RARITY_WEIGHTS },
+      skillLuckPct,
+      charmLuckPct,
+      totalLuck,
+      charmSpinsLeft,
+      pityCounter,
+      softPityBonus,
+      isHardPity,
+      formatted: `Common ${rates.common.toFixed(1)}% · Mid ${rates.mid.toFixed(1)}% · Rare ${rates.rare.toFixed(1)}% · Mythic ${rates.myth.toFixed(1)}%`
+    };
+  }
+
   getEffectiveWeights() {
     if (this.isAdminUnlocked()) {
       const overrides = this.getAdminRateOverrides();
-      if (overrides) return overrides;
+      if (overrides) return { ...overrides };
     }
-    return { ...RARITY_WEIGHTS };
+    const { skillLuckPct, charmLuckPct } = this.getCurrentLuckBreakdown();
+    return this.getEffectiveRarityRates({
+      skillLuckPct,
+      charmLuckPct,
+      pityCounter: this.getPity()
+    });
   }
 
   getNormalizedRates(weights = null) {
@@ -411,21 +533,83 @@ export class GachaModel {
     return available[available.length - 1];
   }
 
-  // Weight candidate sampling slightly toward higher (matchScore + fameScore)
-  // within a tier so iconic high-match figures feel rarer and more rewarding.
-  pickWeightedCard(arr) {
+  getOwnedKeySet() {
+    const owned = new Set();
+    const inv = this.userProfileModel && this.userProfileModel.inventoryModel;
+    if (inv && typeof inv.getItems === 'function') {
+      inv.getItems().forEach(it => {
+        if (!it || !it.card) return;
+        const k = getCandidateSelectionKey(it.card);
+        const nameKey = String(it.card.name || it.card.title || '').toLowerCase().trim();
+        if (k) owned.add(k);
+        if (nameKey) owned.add(nameKey);
+      });
+    }
+    return owned;
+  }
+
+  getAntiDupReduction() {
+    if (this.userProfileModel && typeof this.userProfileModel.getAntiDupBonusPct === 'function') {
+      return Math.max(0, Math.min(0.25, this.userProfileModel.getAntiDupBonusPct() / 100));
+    }
+    return 0;
+  }
+
+  /**
+   * Annotate every candidate in a pool with its exact selection metadata:
+   * score, isOwned, dupPenalty, finalWeight, and relativeOddsPct within its tier.
+   */
+  annotatePoolOdds(pool, options = {}) {
+    if (!Array.isArray(pool) || !pool.length) return [];
+    const ownedKeys = options.ownedKeys || this.getOwnedKeySet();
+    const antiDupReduction = options.antiDupReduction !== undefined
+      ? options.antiDupReduction
+      : this.getAntiDupReduction();
+
+    const byTierTotals = { myth: 0, rare: 0, mid: 0, common: 0 };
+    const meta = pool.map(c => {
+      const w = computeCandidateSelectionWeight(c, { ownedKeys, antiDupReduction });
+      const tier = TIERS.includes(c && c.tier) ? c.tier : 'common';
+      byTierTotals[tier] += w.finalWeight;
+      return { card: c, tier, ...w };
+    });
+
+    return meta.map(m => {
+      const tierSum = byTierTotals[m.tier] || 1;
+      return {
+        ...m.card,
+        score: m.score,
+        isOwned: m.isOwned,
+        dupPenalty: m.dupPenalty,
+        finalWeight: m.finalWeight,
+        relativeOddsPct: +((m.finalWeight / tierSum) * 100).toFixed(2)
+      };
+    });
+  }
+
+  // Purposeful Squared-Match + Anti-Duplicate Weighted Sampling:
+  //   matchWeight = Math.pow(Math.max(10, candidate.score || 50), 2)
+  //   dupPenalty  = ownedKeys.has(candidate.char_key) ? Math.max(0.25, 1 - antiDupReduction) : 1.0
+  //   finalWeight = matchWeight * dupPenalty
+  pickWeightedCard(arr, options = {}) {
     if (!Array.isArray(arr) || !arr.length) return null;
     if (arr.length === 1) return arr[0];
-    const weightOf = c => {
-      const m = Number(c && c.score) || 50;
-      const f = Number(c && c.fameScore) || (c && c.img ? 50 : 25);
-      return Math.max(1, Math.round(m * 0.6 + f * 0.4));
-    };
-    const total = arr.reduce((sum, c) => sum + weightOf(c), 0);
+
+    const ownedKeys = options.ownedKeys || this.getOwnedKeySet();
+    const antiDupReduction = options.antiDupReduction !== undefined
+      ? options.antiDupReduction
+      : this.getAntiDupReduction();
+
+    const weights = arr.map(c =>
+      computeCandidateSelectionWeight(c, { ownedKeys, antiDupReduction }).finalWeight
+    );
+    const total = weights.reduce((sum, w) => sum + w, 0);
+    if (total <= 0) return arr[Math.floor(Math.random() * arr.length)];
+
     let r = Math.random() * total;
-    for (const c of arr) {
-      r -= weightOf(c);
-      if (r <= 0) return c;
+    for (let i = 0; i < arr.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return arr[i];
     }
     return arr[arr.length - 1];
   }

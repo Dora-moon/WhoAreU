@@ -708,3 +708,160 @@ Fixed `switchUserId()` so switching accounts never overwrites existing data, add
 
 ## Rule for Future Sessions
 At the end of every task, update `PROJECT_STATE.md` with the modified file paths and current status.
+
+
+---
+
+## Phase A (Upgraded) — Rebrand "WAY", Tarot/Pokémon Cards, AI Failsafe, Top Story Overlay, Asset Cleanup, Mythic Beat Pulse & Draggable BGM Player (2026-12-30)
+
+**Modified / Created Files:**
+- **`assets/icons/iconhead.png` & `assets/icons/iconbody.png`** — moved from project root.
+- **`assets/mythic/bk.png` & `assets/mythic/bk.mp3`** — moved from `js/data/assets/mythic/`.
+- **`js/data/SecretRecipes.js`** — updated `bk.png` / `bk.mp3` paths to `/assets/mythic/...`.
+- **`index.html`** — wired `iconhead.png` favicon + `apple-touch-icon`; `iconbody.png` header brand logo; rebranded `<title>` & header to **WAY · Who Are You — The Fate Gacha Game**; elevated `#storySec.story-overlay` + `#storyBackdrop` + `#btnMinimizeStory` + `#btnReopenStory`; added `#aiErrorDlg` (3-button failsafe) & `#storyCloseConfirmDlg` (3-button confirmation); added `#sMythicPulse` & `#sBgmEnabled` toggles in `#settingsDlg`; added draggable `#bgmPlayer` widget + `#bgmPill`.
+- **`css/main.css`** — added `.brand-logo-img` sizing (`height: 40px; width: auto; object-fit: contain; border-radius: 8px;`) and tightened `.tools` flex wrapping.
+- **`css/components.css`** — added styles for top story overlay, backdrop, minimize/reopen button, `#aiErrorDlg` & `#storyCloseConfirmDlg`, Settings toggles, `.rcard.is-audio-pulsing` (`--beat` CSS pulse), and floating draggable `#bgmPlayer`.
+- **`js/models/UserProfileModel.js`** — updated EN/VI i18n strings (`title`, `subtitle`, `footer`, `paperName`, toggles, story controls); persisted `mythicBeatPulse`, `bgmEnabled`, and `bgmUrl` in `localStorage` & `settings_json`.
+- **`js/models/StoryModel.js`** — removed silent offline fallback; throws structured `err.isAiError` with `provider`, `model`, and HTTP/timeout `status`; attached `err.status` on Gemini/OpenAI/Claude errors; rebranded prompt to **Who Are You (WAY)**.
+- **`js/views/CardView.js`** — redesigned `drawHolo()` as luxury vertical Pokémon/Tarot collector card (gold border, corner filigree, stylized rarity pill, `#WAY-001` serial, 3:4 face-safe portrait, clean attribute pills hiding `null`, bottom WAY watermark + `iconbody.png`); redesigned `drawPaper()` (`BÁO THỜI KHÔNG — WAY`) with explicit Vietnamese font loading (`Playfair Display`, `Merriweather`, `Be Vietnam Pro`) and spacious editorial layout; added Web Audio API `AnalyserNode` Mythic Beat Pulse (`--beat` CSS variable with smooth rhythmic fallback) and `way:mythic-audio` auto-ducking event.
+- **`js/views/StoryView.js`** — added `minimizeSection()`, `reopenSection()`, `showAiErrorDialog()`, `closeAiErrorDialog()`, `showCloseConfirmDialog()`, `closeConfirmDialog()`.
+- **`js/controllers/StoryController.js`** — wired `#aiErrorDlg` (Retry / Settings / Offline), `#storyCloseConfirmDlg` (Continue / Hide / Exit), minimize/reopen state preservation, and transparent AI error handling.
+- **`js/views/BgmPlayerView.js`** (NEW) — draggable (mouse + touch, viewport-clamped) floating audio-only music player with built-in Web Audio API Lo-Fi Ambient chord loop, YouTube (`0×0` iframe + `postMessage`) & SoundCloud Widget (`0×0` iframe + `postMessage`) custom URL support, minimize pill, and automatic pause/resume ducking synced to `way:mythic-audio`.
+- **`js/views/SettingsView.js`** — wired `#sMythicPulse` and `#sBgmEnabled` toggles persisted independently in `localStorage` & `settings_json`.
+- **`js/controllers/AppController.js`** — initialized `BgmPlayerView`, passed `settingsView` to `StoryController`, and routed `#btnCloseStory` / `Escape` to `storyController.requestCloseStory()`.
+
+**Verification:** `node --check` passed on all 9 modified/created `.js` files.
+**Pending User Confirmation:** Delete candidates (e.g., `verify_*.mjs`, empty `js/data/assets/mythic/`) were NOT deleted — previewed for user approval.
+
+
+---
+
+## Quick Polish — Header Brand Logo (`iconbody`) + BGM Track Switching & Glass Layout (2026-12-30)
+
+**Modified Files:**
+- **`index.html`** — split header title into `.brand-way` (`WAY`) + `.brand-sep` (`·`) + `.brand-full` (`Who Are You`) so language toggles never overwrite the styled gold brand mark; added `⏮` (`#bgmPrevBtn`), `⏭` (`#bgmNextBtn`), compact track counter (`#bgmTrackIndex`), and shortened input placeholder to `"Link YouTube / SoundCloud..."`.
+- **`css/main.css`** — enlarged `.brand-logo-img` to `52px` (`44px` mobile), removed thick border/box background, added soft gold `drop-shadow(0 4px 12px rgba(255, 215, 0, 0.25))`; upgraded typography to `'Be Vietnam Pro'` / `'Playfair Display'` with warm gold gradient (`#ffe066` → `#f59e0b`) on `WAY`.
+- **`css/components.css`** — widened `#bgmPlayer` to `300px`, switched to subtle translucent dark-slate glass (`rgba(24, 24, 38, 0.92)`, `backdrop-filter: blur(10px)`, `border: 1px solid rgba(255, 215, 0, 0.35)`), added `.bgm-track-index` pill and `.bgm-ctrl-btn.sm` styles.
+- **`js/views/BgmPlayerView.js`** — added `localStorage`-persisted mini playlist (`wg_bgm_playlist`, `wg_bgm_index`) always starting with built-in Lo-Fi Ambient plus added YouTube/SoundCloud tracks, with `prevTrack()`, `nextTrack()`, and `selectTrack()`.
+
+**Verification:** `node --check js/views/BgmPlayerView.js` passed.
+
+
+---
+
+## Phase B — Economy (Shop + 10X Tickets + Luck Buffs), Skill Tree (SP), Hearts System, Daily & Weekly Quests, 7-Day Check-In, Codex & Clash Mode (COMPLETE, 2026-12-30)
+
+**New files:**
+- **`js/models/PhaseBConstants.js`** — Shared definitions & pure helpers for `SHOP_ITEMS`, `SKILL_BRANCHES`, `CHECK_IN_REWARDS`, `DAILY_QUEST_DEFS`, `WEEKLY_QUEST_DEFS`, `CODEX_SETS`, `getLocalDateKey`, `getISOWeekKey`, `isConsecutiveDay`, and `normalizePhaseBState`.
+- **`js/views/PhaseBView.js`** — Renders dark glass/gold `#shopDlg`, `#skillTreeDlg`, `#questDlg` (3 tabs), header badges (`#hdrSpBadge`, `#hdrQuestDot`), `#ticketBadge`, `#activeLuckBuffPill`, Museum Codex (`#invCodex`), and Clash Mode (`#invClash` with AI/offline debate verdict).
+- **`verify_phase_b.mjs`** — End-to-end verification suite covering ticket gate, Shop, Luck cap (+10%), Hearts/Bad Ending, +1 SP, 7-day check-in, Weekly Quest ISO week reset, and `POST/GET /api/sync-state` persistence round-trip.
+
+**Modified files:**
+- **`js/models/UserProfileModel.js`** — Added full Phase B state (`economy`, `skill_tree`, `check_in`, `daily_quests`, `weekly_quests`, `codex_claimed`) persisted via `localStorage` (`wg_phase_b_v1`) and synced through `settings_json` in `getAllSettings()`/`applySettings()`. Added Economy/Skill Tree/Hearts/Check-In/Quest/Codex methods. Also removed a stray duplicate `mythicBeatPulse`/`bgmEnabled`/`bgmUrl` block inside `syncFromRemote()`.
+- **`js/models/GachaModel.js`** — `getEffectiveWeights()` applies Luck Mastery Skill Tree (strictly capped at `+10%`) + active Luck Boost Charm bonus. `pickWeightedCard()` applies Anti-Duplicate (`memory`) weight reduction for owned cards.
+- **`js/models/WikipediaModel.js`** — `_getExclusionWindow()` expands `_recentPulledIds` window based on `memory` Skill Tree level (capped at 100 to match `/api/character-pool`).
+- **`js/controllers/GachaController.js`** — Strict 10X Ticket Gate on `handleMultiPull(10)` (blocks & opens `#shopDlg` when `tickets_x10 === 0`; consumes 1 ticket without charging Gems when `>= 1`). Decrements active Luck Charm spins and tracks `spin` quests.
+- **`js/views/StoryView.js`** — Added `#storyHearts` pill and `showHeartFailurePrompt()`/`hideHeartPrompt()` for mini-game heart loss (Retry vs Fail Branch, or Heart Potion revive vs Bad Ending).
+- **`js/views/MiniGameView.js`** — Added `renderHearts()` to display remaining Hearts inside mini-game HUD.
+- **`js/controllers/StoryController.js`** — Deducts 1 Heart on mini-game failure, triggers Retry/Fail Branch or Heart Potion revive/Bad Ending at 0 Hearts, applies Economy Skill Tree Gem bonus (`+5%–25%`), awards `+1 SP` on story completion with immediate `syncStateToRemote()`, and tracks `story` quests.
+- **`js/views/CardView.js`** — Tracks `shop_or_export` Daily Quest when exporting a share card.
+- **`js/controllers/AppController.js`** — Wires `PhaseBView`, `onOpenShop`, `onPhaseBUiUpdate`, and resets Museum tabs on open.
+- **`index.html`** — Added `#btnShop`, `#btnSkillTree` (`#hdrSpBadge`), `#btnQuest` (`#hdrQuestDot`), `#ticketBadge`, `#activeLuckBuffPill`, `#storyHearts`, `#storyHeartPrompt`, `#minigameHearts`, `#invDlg` tabs (`collection`/`codex`/`clash`), `#shopDlg`, `#skillTreeDlg`, and `#questDlg`.
+- **`css/components.css`** — Added dark glass/gold styles for Shop, Skill Tree, Hearts, Check-In grid, Quests, Codex, and Clash Mode.
+
+**Verification:**
+- `node --check` passed on all 13 modified/created `.js` files.
+- `node ./verify_phase_b.mjs` → **ALL 8 PHASE B TESTS PASSED ✓**.
+
+
+---
+
+## Mathematical Probability Engine & Purposeful Option Weighting (COMPLETE, 2026-12-30)
+
+**Modified / Created Files:**
+- **`js/models/ScoringEngine.js`** — Added `getCandidateSelectionKey()` and `computeCandidateSelectionWeight()` implementing Squared-Match (`Math.pow(Math.max(10, score || 50), 2)`) × Anti-Duplicate penalty (`isOwned ? Math.max(0.25, 1 - antiDupReduction) : 1.0`). Stage 1 Hard Constraints remain strictly enforced for non-`'any'` core filters.
+- **`js/models/GachaModel.js`**:
+  - Updated base rarity drop table to `{ common: 58, mid: 28, rare: 12, myth: 2 }` (exact `100%` sum).
+  - Implemented `getEffectiveRarityRates({ skillLuckPct, charmLuckPct, pityCounter })`: strictly caps `skillLuckPct` at `10`, shifts mass from `common` (then `mid`) into `rare` (`+0.75×`) and `myth` (`+0.25×`), applies **Soft Pity** (`+18%` at 8, `+36%` at 9) and **Hard Pity** (`100%` Rare+ at `>= 10`), and guarantees every rate `>= 0` summing to `100`.
+  - Added `getCurrentLuckBreakdown()`, `getCurrentOddsDisplay()`, `getOwnedKeySet()`, `getAntiDupReduction()`, and `annotatePoolOdds()`.
+  - Updated `getEffectiveWeights()` and `pickWeightedCard()` to use the normalized rarity table and squared-match + anti-dup weights.
+- **`js/controllers/AppController.js`** — Updated `_renderAdminPoolTab()` to annotate pool cards via `annotatePoolOdds()` and display live odds (`R X% · M Y%`), `OWNED`/`NEW` + `dupPenalty`, and relative selection `%` (`relativeOddsPct`).
+- **`verify_probability.mjs`** (NEW) — 10,000-spin Monte Carlo simulation suite across 3 cases + Stage 1 Hard Constraint check.
+
+**Verification:**
+- `node --check` passed on `ScoringEngine.js`, `GachaModel.js`, and `AppController.js`.
+- `node ./verify_probability.mjs` → **ALL 11 PROBABILITY CHECKS PASSED ✓** (`57.82% / 27.89% / 12.29% / 2.00%` base raw; `+20%` Luck → Rare `27.60%`, Myth `6.89%`; Score 95 vs 45 = `5069 vs 1112`; Unowned vs Owned = `5069 vs 3819`).
+
+
+---
+
+## Expanded Badge / Achievement System (20 Badges · 5 Tiers) (COMPLETE, 2026-12-30)
+
+**New files:**
+- **`js/data/Badges.js`** — Exports `BADGES` (20 badges: 4 `bronze`, 4 `silver`, 4 `gold`, 4 `platinum`, 4 `secret` with masked descriptions while locked), `BADGE_TIERS`, `BADGE_MAP`, and `formatBadgeReward()`.
+
+**Modified files:**
+- **`js/models/PhaseBConstants.js`** — Added `defaultBadgesState()` and normalized `badges` (`unlocked`, `claimed`, `equipped`, `stats`) in `normalizePhaseBState()`.
+- **`js/models/UserProfileModel.js`** — Persisted `badges` in `localStorage` & `settings_json` (`getAllSettings()`/`applySettings()`); added `getBadgesState()`, `getEquippedBadge()`, `equipBadge()`, `claimBadgeReward()`, `hasUnclaimedBadge()`, and `checkAndUnlockBadges(eventType, payload)`; wired `hasUnclaimedBadge()` into `hasUnclaimedQuestBadge()`; triggers `way:badge-unlocked` event on unlock.
+- **`js/controllers/GachaController.js`** — Triggers `checkAndUnlockBadges('spin', ...)` on 1X and 10X pulls, and `'ticket_x10'` on ticket use.
+- **`js/controllers/StoryController.js`** — Triggers `'minigame_win'` (with `gameKey` & accurate `lostHeart`), `'story_complete'`, and `'bad_ending'`.
+- **`js/views/CardView.js`** — Triggers `'export'` when downloading a share card.
+- **`js/views/ProfileView.js`** — Updated `updateHeaderProfile(name, equippedBadge)` to display the equipped badge icon beside username.
+- **`js/views/PhaseBView.js`** — Added 4th tab **`🏅 Huy hiệu`** inside `#questDlg` with unlocked/20 progress bar, tier filters (`Tất cả / Dễ / Khá / Hiếm / Siêu khó / Bí ẩn`), Claim (`Nhận thưởng`), Equip (`Gắn lên Profile`), secret badge masking, toast listener for `way:badge-unlocked`, and `'clash'` trigger.
+- **`index.html`** — Added `<button class="pb-tab" data-quest-tab="badges">🏅 Huy hiệu</button>` in `#questDlg`.
+- **`css/components.css`** — Added Badges grid, tier filter chips, tier pills, locked/unlocked/equipped card styling.
+
+**Verification:**
+- `node --check` passed on all 8 modified/created `.js` files.
+- Quick Node check passed: `20/20` badges across 5 tiers (`4` each), unlocking (`first_spin`, `common_streak_5`, `first_mythic`, `pull_95_match`, `secret_recipe`, `minigame_5_perfect`, `win_all_6_minigames`), double-claim prevention, reward claiming (`gems`, `sp`), and equipping on Profile.
+
+
+---
+
+## WAY Companion Bot v2.0 + AI Clash Arena + UI Declutter + Gacha Juice/Stats/Low-FX + Neon DB Persistence (2026-12-30)
+
+**New files (strict MVC placement):**
+- `js/data/BotItems.js` — `DEFAULT_BOT_NAME` (`'Lumi'`), `BOT_ITEMS` (30 items across 6 slots: `hair`, `outfit`, `accessory`, `effect`, `palette`, `face`), `BOT_PERSONALITIES` (`hype`, `sassy`, `mystic`), `BOT_RECIPES`, `CARD_SELL_VALUES`, `CLASH_ARENAS`, `BOT_MASTERY_CHANCES`.
+- `js/models/CompanionBotModel.js` — hybrid chat bot state, dual online/offline reply engine reusing `StoryModel` AI config, `exportBuildCode()` / `importBuildCode()` (Base64 JSON `WAYBOT2:...`), Admin auto-unlock, custom colors, Fate Dust & Gems economy, story intervention roll.
+- `js/models/ClashModel.js` — upgraded 3-round AI Clash Arena reusing `StoryModel` provider/model/API key, transparent AI error throwing, offline 3-round fallback, `+25 💎` bonus.
+- `js/views/CompanionBotView.js` — dynamic multi-layer SVG avatar renderer (`buildBotAvatarSvg`), bottom-left `#companionBot` collapsed as `48px` circular glass button, 3 tabs (`Chat`, `Wardrobe`, `Bot Shop`), audio-reactive dance (`.is-dancing` + `--bot-beat` + floating notes), mood animations.
+- `verify_companion_v2.mjs` — end-to-end verification suite covering MVC paths, catalog, build-code export/import, Admin unlock, SVG custom colors, Bot Mastery `15% → 90%`, Clash pre-gen & transparent errors, DB `settings_json` merge + card deletion, and UI declutter hooks.
+
+**Modified files:**
+- `api/_db.js` — added `deleteUserCard(userId, cardId)` helper.
+- `api/sync-state.js` — added `DELETE` method, `POST { action: 'delete_card', cardId }`, and `deletedCardIds` batch removal; preserved `settings_json` merge.
+- `js/models/PhaseBConstants.js` — added 5th Skill Tree branch `bot_mastery` (5 levels: `15% → 30% → 45% → 60% → 75% → 90%`).
+- `js/models/UserProfileModel.js` — persisted `companion`, `gachaStats`, and `lowFx` in `getAllSettings()` / `applySettings()`; added `getBotInterventionChance()`, `recordPullStats()`, `getGachaStats()`, `setLowFx()`, `isLowFx()`.
+- `js/models/InventoryModel.js` — added `removeItem()` & `deleteCardFromRemote()` for Sell / Trade Forge Market.
+- `js/views/AudioView.js` — added `playRareChime`, `playMythicDrop`, `playSkillUpgrade`, `playSellSound`, `playCheckInFanfare`.
+- `js/views/BgmPlayerView.js` — starts minimized by default as `48px` circular button; emits `way:bgm-state` event on play/pause.
+- `js/views/SettingsView.js` — wired `sBotEnabled`, `sBotIntervention`, `sBotDance`, `sLowFx`.
+- `js/views/PhaseBView.js` — added **Market / Forge** tab (`#invMarket`: Sell ANY card w/ RARE/MYTHIC confirm + `BOT_RECIPES` forge); upgraded **Clash Arena** (`#clashDlg` + `#clashConfirmDlg` pre-gen confirmation + transparent `#aiErrorDlg` + 3-round banter + MVP quote + `+25 💎`); wired skill upgrade & check-in SFX.
+- `js/controllers/GachaController.js` — records personal pull stats and triggers `bot-celebrate` on RARE/MYTHIC pulls.
+- `js/controllers/StoryController.js` — wired manual `#btnBotIntervene` (free roll once/chapter) & `#btnBotInterveneGuaranteed` (50 Dust), injecting SVG avatar comment + 4th Bot Wildcard choice.
+- `js/controllers/AppController.js` — initialized `CompanionBotModel`, `CompanionBotView`, `ClashModel`, Header Hub Menu popover, Filter Accordion summary pills, Profile Gacha Stats, and initial `low-fx` class.
+- `index.html`, `css/main.css`, `css/components.css` — decluttered header (`[Brand] [Gems] [Profile] [☰ Hub Menu]`), collapsible Filter Console accordions, corner widgets, Low-FX CSS (`body.low-fx`), Companion Bot/Market/Clash/Stats markup & styles.
+
+**Verification:**
+- `node --check` passed on all 16 created/modified `.js` files.
+- `node verify_companion_v2.mjs` → **✅ ALL WAY v2.0 CHECKS PASSED!**
+
+
+---
+
+## Emergency Fix — App Freeze (`ReferenceError: settingsObj`) & Settings Button Placement (2026-12-30)
+
+**Root cause of full page freeze:**
+- In `js/models/UserProfileModel.js`, a previous `edit_file` targeting `return changed;` matched both `applySettings()` and `ensureQuestResets()`. That injected `if (typeof settingsObj.lowFx === 'boolean')` inside `ensureQuestResets()`, throwing `ReferenceError: settingsObj is not defined` during `phaseBView.init()` and aborting `AppController.bootstrap()` before `#btnSettings`, `#btnHubMenu`, `#btnGems`, and other listeners finished binding.
+
+**Fixes:**
+- **`js/models/UserProfileModel.js`** — Removed the duplicate `settingsObj` block from `ensureQuestResets()`.
+- **`index.html`** — Moved `#btnSettings` back directly onto the Top Header bar right next to `#btnHubMenu` (`[Brand] [Gems] [Profile] [⚙️ Settings] [☰ Hub Menu]`) and removed the duplicate Settings tile inside `#hubMenuPopover`.
+- **`css/components.css`** — Added explicit `position: relative; z-index: 100; pointer-events: auto; cursor: pointer;` to `#btnSettings`, `.ib-settings`, `.ib-hub`; forced `display: none !important; pointer-events: none !important;` on closed/hidden overlays (`.hub-menu-popover[hidden]`, `.bot-panel[hidden]`, `.bgm-player[hidden]`, `.story-backdrop[hidden]`, `dialog:not([open])`); set `.companion-bot { pointer-events: none; }` with `pointer-events: auto;` on `.bot-fab-btn` and `.bot-panel:not([hidden])`.
+- **`js/controllers/AppController.js`** — Wrapped every module init step inside `bootstrap()` in an individual `safeRun` `try...catch` block (`console.error('[Init Error] <module>:', err)`); guarded `#btnTheme`, `#btnLang`, and `#btnSound` null queries before binding `.onclick`.
+
+**Verification:**
+- `node --check` passed on all `.js` files in `js/`.
+- ESM import check on `AppController.js`: `IMPORT OK`.
+- Full `bootstrap()` smoke test: `BOOTSTRAP OK!`, zero `[Init Error]`, and `#btnSettings`, `#btnHubMenu`, `#btnProfile`, `#botFabBtn`, `#bgmPill`, `#pullBtn`, `#pull10xBtn` all have `onclick=function` and pass `click OK`.
+- `node verify_companion_v2.mjs`: **✅ ALL WAY v2.0 CHECKS PASSED!**

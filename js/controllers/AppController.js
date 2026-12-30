@@ -18,6 +18,11 @@ import { CardView } from '../views/CardView.js';
 import { AudioView } from '../views/AudioView.js';
 import { SettingsView } from '../views/SettingsView.js';
 import { MiniGameView } from '../views/MiniGameView.js';
+import { BgmPlayerView } from '../views/BgmPlayerView.js';
+import { PhaseBView } from '../views/PhaseBView.js';
+import { CompanionBotModel } from '../models/CompanionBotModel.js';
+import { ClashModel } from '../models/ClashModel.js';
+import { CompanionBotView } from '../views/CompanionBotView.js';
 
 import { GachaController } from './GachaController.js';
 import { StoryController } from './StoryController.js';
@@ -45,6 +50,15 @@ export class AppController {
     this.userProfileModel.gachaModel = this.gachaModel;
     this.userProfileModel.storyModel = this.storyModel;
     this.gachaModel.userProfileModel = this.userProfileModel;
+    this.companionBotModel = new CompanionBotModel({
+      userProfileModel: this.userProfileModel,
+      storyModel: this.storyModel
+    });
+    this.userProfileModel.companionBotModel = this.companionBotModel;
+    this.clashModel = new ClashModel({
+      storyModel: this.storyModel,
+      userProfileModel: this.userProfileModel
+    });
 
     // Admin Control Panel UI state
     this._adminActiveTab = 'pool';
@@ -79,11 +93,23 @@ export class AppController {
     this.cardView = new CardView();
     this.audioView = new AudioView();
     this.miniGameView = new MiniGameView();
+    this.bgmPlayerView = new BgmPlayerView({
+      userProfileModel: this.userProfileModel,
+      cardView: this.cardView
+    });
     this.settingsView = new SettingsView({
       storyModel: this.storyModel,
       audioView: this.audioView,
       cardView: this.cardView,
-      userProfileModel: this.userProfileModel
+      userProfileModel: this.userProfileModel,
+      bgmPlayerView: this.bgmPlayerView,
+      companionBotModel: this.companionBotModel
+    });
+    this.companionBotView = new CompanionBotView({
+      botModel: this.companionBotModel,
+      userProfileModel: this.userProfileModel,
+      cardView: this.cardView,
+      audioView: this.audioView
     });
     this.userProfileModel.audioView = this.audioView;
 
@@ -95,7 +121,8 @@ export class AppController {
       storyView: this.storyView,
       cardView: this.cardView,
       audioView: this.audioView,
-      miniGameView: this.miniGameView
+      miniGameView: this.miniGameView,
+      settingsView: this.settingsView
     });
 
     this.gachaController = new GachaController({
@@ -107,24 +134,62 @@ export class AppController {
       audioView: this.audioView,
       storyController: this.storyController
     });
+    this.storyController.companionBotModel = this.companionBotModel;
+    this.storyController.companionBotView = this.companionBotView;
+    this.gachaController.inventoryModel = this.inventoryModel;
+    this.gachaController.companionBotView = this.companionBotView;
+
+    this.phaseBView = new PhaseBView({
+      userProfileModel: this.userProfileModel,
+      inventoryModel: this.inventoryModel,
+      storyModel: this.storyModel,
+      cardView: this.cardView,
+      audioView: this.audioView,
+      companionBotModel: this.companionBotModel,
+      clashModel: this.clashModel,
+      settingsView: this.settingsView,
+      storyView: this.storyView
+    });
+    this.gachaController.onOpenShop = () => this.phaseBView.openShop();
+    this.gachaController.onPhaseBUiUpdate = () => this.phaseBView.refreshAllBadges();
+    this.storyController.onPhaseBUiUpdate = () => this.phaseBView.refreshAllBadges();
   }
 
   bootstrap() {
     const run = () => {
-      this.initViewsAndControllers();
-      this.initProfile();
-      this.initGlobalControls();
-      this.initSettingsModal();
-      this.initMuseumModal();
-      this.initExportModal();
-      this.initEasterEggs();
+      const safeRun = (label, fn) => {
+        try {
+          fn();
+        } catch (err) {
+          console.error(`[Init Error] ${label}:`, err);
+        }
+      };
 
-      this.applyTheme();
-      this.applyLanguage();
+      safeRun('initViewsAndControllers', () => this.initViewsAndControllers());
+      safeRun('initProfile', () => this.initProfile());
+      safeRun('initGlobalControls', () => this.initGlobalControls());
+      safeRun('initSettingsModal', () => this.initSettingsModal());
+      safeRun('initMuseumModal', () => this.initMuseumModal());
+      safeRun('initExportModal', () => this.initExportModal());
+      safeRun('initEasterEggs', () => this.initEasterEggs());
+      safeRun('bgmPlayerView', () => { if (this.bgmPlayerView) this.bgmPlayerView.init(); });
+      safeRun('phaseBView', () => { if (this.phaseBView) this.phaseBView.init(); });
+      safeRun('companionBotView', () => { if (this.companionBotView) this.companionBotView.init(); });
+      safeRun('initHubMenuAndAccordions', () => this.initHubMenuAndAccordions());
+      safeRun('lowFx', () => {
+        if (typeof document !== 'undefined' && document.body && this.userProfileModel.isLowFx()) {
+          document.body.classList.add('low-fx');
+        }
+      });
 
-      this.cardView.updateGemsBadge(this.userProfileModel.getGems());
-      this.cardView.updateInventoryBadge(this.inventoryModel.getCount());
-      this.rouletteView.setStatus(this.userProfileModel.t('st_idle'), false);
+      safeRun('applyTheme', () => this.applyTheme());
+      safeRun('applyLanguage', () => this.applyLanguage());
+
+      safeRun('badgesAndStatus', () => {
+        this.cardView.updateGemsBadge(this.userProfileModel.getGems());
+        this.cardView.updateInventoryBadge(this.inventoryModel.getCount());
+        this.rouletteView.setStatus(this.userProfileModel.t('st_idle'), false);
+      });
 
       // Listen for Admin Mode unlock event
       if (typeof window !== 'undefined') {
@@ -188,6 +253,9 @@ export class AppController {
       this.cardView.updateInventoryBadge(this.inventoryModel.getCount());
       if (this.gachaController) {
         this.gachaController.renderInitialPity();
+      }
+      if (this.phaseBView) {
+        this.phaseBView.refreshAllBadges();
       }
 
       if (this.cardView.invDlg && this.cardView.invDlg.open) {
@@ -325,30 +393,137 @@ export class AppController {
     });
   }
 
+  initHubMenuAndAccordions() {
+    const btnHub = this.$('#btnHubMenu');
+    const popover = this.$('#hubMenuPopover');
+    const closeHub = () => {
+      if (popover) popover.hidden = true;
+      if (btnHub) btnHub.setAttribute('aria-expanded', 'false');
+    };
+    if (btnHub && popover) {
+      btnHub.onclick = e => {
+        e.stopPropagation();
+        const nextOpen = popover.hidden;
+        popover.hidden = !nextOpen;
+        btnHub.setAttribute('aria-expanded', String(nextOpen));
+      };
+      popover.addEventListener('click', e => {
+        if (e.target.closest('.hub-tile')) closeHub();
+      });
+      document.addEventListener('click', e => {
+        if (!popover.hidden && !popover.contains(e.target) && e.target !== btnHub && !btnHub.contains(e.target)) {
+          closeHub();
+        }
+      });
+    }
+
+    const btnBadges = this.$('#btnHubBadges');
+    if (btnBadges) {
+      btnBadges.onclick = () => {
+        if (!this.phaseBView) return;
+        this.phaseBView._activeQuestTab = 'badges';
+        this.phaseBView.openQuests();
+      };
+    }
+
+    const btnMarket = this.$('#btnHubMarket');
+    if (btnMarket) {
+      btnMarket.onclick = () => {
+        if (this.phaseBView) this.phaseBView.switchMuseumTab('market');
+        if (this.cardView && this.cardView.invDlg && !this.cardView.invDlg.open) {
+          this.cardView.invDlg.showModal();
+        }
+      };
+    }
+
+    const btnClash = this.$('#btnHubClash');
+    if (btnClash) {
+      btnClash.onclick = () => {
+        if (this.phaseBView) this.phaseBView.openClashArena();
+      };
+    }
+
+    // Refresh personal Gacha History & Stats whenever Profile opens
+    const btnProfile = this.$('#btnProfile');
+    if (btnProfile) {
+      btnProfile.addEventListener('click', () => this.renderProfileGachaStats());
+    }
+
+    // Keep Filter Accordion summary pills in sync
+    const updateAccordionSummaries = () => {
+      const f = this.userProfileModel.fields;
+      const sumId = this.$('#sumIdentity');
+      if (sumId) sumId.textContent = `${f.tGender || 'any'} · ${f.ethnicity || 'any'} · ${f.religion || 'any'}`;
+      const sumEs = this.$('#sumEraSkin');
+      if (sumEs) sumEs.textContent = `${f.eraYear || f.year || 1900}+ · ${f.skin || '#c68642'}`;
+      const sumV = this.$('#sumVibe');
+      if (sumV) sumV.textContent = `${f.trait ? f.trait.slice(0, 12) + ' · ' : ''}${f.absurd ?? 50}%`;
+    };
+    updateAccordionSummaries();
+    const rightCol = this.$('#pTarget');
+    if (rightCol) {
+      rightCol.addEventListener('change', updateAccordionSummaries);
+      rightCol.addEventListener('input', updateAccordionSummaries);
+    }
+  }
+
+  renderProfileGachaStats() {
+    const box = this.$('#profileGachaStats');
+    if (!box || !this.userProfileModel || typeof this.userProfileModel.getGachaStats !== 'function') return;
+    const st = this.userProfileModel.getGachaStats();
+    const isVi = this.userProfileModel.lang === 'vi';
+    const topMatch = st.highestMatch ? `${st.highestMatch.name} (${st.highestMatch.score}%)` : '—';
+
+    box.innerHTML = `
+      <strong style="font-size:0.88rem">${isVi ? '📊 Lịch sử & Thống kê Gacha' : '📊 Personal Gacha Stats'}</strong>
+      <div class="gacha-stats-grid">
+        <div class="gacha-stat-pill">🎲 ${isVi ? 'Tổng quay' : 'Total'}: ${st.totalPulls}</div>
+        <div class="gacha-stat-pill">★ RARE: ${st.rarePct}% (${st.counts.rare})</div>
+        <div class="gacha-stat-pill">👑 MYTHIC: ${st.mythPct}% (${st.counts.myth})</div>
+        <div class="gacha-stat-pill">😬 ${isVi ? 'Chuỗi Common dài nhất' : 'Max Common Streak'}: ${st.longestCommonStreak}</div>
+      </div>
+      <div class="gacha-stat-pill" style="margin-bottom:6px">🏆 ${isVi ? 'Khớp cao nhất' : 'Highest Match'}: ${topMatch}</div>
+      <div class="gacha-history-list">
+        ${st.history.length
+          ? st.history.map(h => `<div class="gacha-history-row"><span>${h.name}</span><span>${h.tier.toUpperCase()} · ${h.score}%</span></div>`).join('')
+          : `<div class="muted" style="font-size:0.75rem">${isVi ? 'Chưa có lịch sử quay.' : 'No pulls recorded yet.'}</div>`}
+      </div>
+    `;
+  }
+
   initGlobalControls() {
     // Theme toggle
-    this.$('#btnTheme').onclick = () => {
-      const nextTheme = this.userProfileModel.theme === 'dark' ? 'light' : 'dark';
-      this.userProfileModel.setTheme(nextTheme);
-      this.applyTheme();
-      this.userProfileModel.scheduleSyncState();
-    };
+    const btnTheme = this.$('#btnTheme');
+    if (btnTheme) {
+      btnTheme.onclick = () => {
+        const nextTheme = this.userProfileModel.theme === 'dark' ? 'light' : 'dark';
+        this.userProfileModel.setTheme(nextTheme);
+        this.applyTheme();
+        this.userProfileModel.scheduleSyncState();
+      };
+    }
 
     // Language toggle
-    this.$('#btnLang').onclick = () => {
-      const nextLang = this.userProfileModel.lang === 'en' ? 'vi' : 'en';
-      this.userProfileModel.setLanguage(nextLang);
-      this.applyLanguage();
-      this.userProfileModel.scheduleSyncState();
-    };
+    const btnLang = this.$('#btnLang');
+    if (btnLang) {
+      btnLang.onclick = () => {
+        const nextLang = this.userProfileModel.lang === 'en' ? 'vi' : 'en';
+        this.userProfileModel.setLanguage(nextLang);
+        this.applyLanguage();
+        this.userProfileModel.scheduleSyncState();
+      };
+    }
 
     // Sound toggle
-    this.$('#btnSound').textContent = this.audioView.on ? '🔊' : '🔇';
-    this.$('#btnSound').onclick = () => {
-      const on = this.audioView.toggleSound();
-      this.$('#btnSound').textContent = on ? '🔊' : '🔇';
-      this.userProfileModel.scheduleSyncState();
-    };
+    const btnSound = this.$('#btnSound');
+    if (btnSound) {
+      btnSound.textContent = this.audioView.on ? '🔊' : '🔇';
+      btnSound.onclick = () => {
+        const on = this.audioView.toggleSound();
+        btnSound.textContent = on ? '🔊' : '🔇';
+        this.userProfileModel.scheduleSyncState();
+      };
+    }
 
     // Admin Pool button (only visible in Admin Mode)
     const btnAdminPool = this.$('#btnAdminPool');
@@ -401,18 +576,27 @@ export class AppController {
       });
     });
 
-    // Global Escape Key Listener to hide any active modal/drawer (Museum, Story, Settings, Admin Pool, Profile, MultiPull, Export)
+    // Global Escape Key Listener to hide any active modal/drawer (with confirmation for active story)
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
-        // Close all open dialogs
-        document.querySelectorAll('dialog[open]').forEach(dlg => {
-          try { dlg.close(); } catch (_) { dlg.removeAttribute('open'); }
-        });
+        // Close any open native dialogs first (including confirm dialogs)
+        const openDlgs = document.querySelectorAll('dialog[open]');
+        if (openDlgs.length > 0) {
+          openDlgs.forEach(dlg => {
+            try { dlg.close(); } catch (_) { dlg.removeAttribute('open'); }
+          });
+          return;
+        }
 
-        // Hide Story section if open
+        // If Story overlay is open, prompt confirmation when story is active
         const storySec = document.getElementById('storySec');
         if (storySec && !storySec.hidden) {
-          storySec.hidden = true;
+          if (this.storyController && typeof this.storyController.requestCloseStory === 'function') {
+            this.storyController.requestCloseStory();
+          } else {
+            storySec.hidden = true;
+          }
+          return;
         }
 
         // Close any drawers or modals (do NOT set hidden=true on native <dialog> elements)
@@ -423,12 +607,17 @@ export class AppController {
       }
     });
 
-    // Wire up Story close button specifically
+    // Wire up Story close button specifically to open confirmation prompt if story active
     const btnCloseStory = this.$('#btnCloseStory');
     if (btnCloseStory) {
-      btnCloseStory.onclick = () => {
-        const storySec = document.getElementById('storySec');
-        if (storySec) storySec.hidden = true;
+      btnCloseStory.onclick = e => {
+        e.stopPropagation();
+        if (this.storyController && typeof this.storyController.requestCloseStory === 'function') {
+          this.storyController.requestCloseStory();
+        } else {
+          const storySec = document.getElementById('storySec');
+          if (storySec) storySec.hidden = true;
+        }
       };
     }
   }
@@ -607,7 +796,13 @@ export class AppController {
     const listEl = this.$('#adminPoolList');
     if (!listEl) return;
 
-    const allCards = this._getAdminPoolCards();
+    const rawCards = this._getAdminPoolCards();
+    const allCards = typeof this.gachaModel.annotatePoolOdds === 'function'
+      ? this.gachaModel.annotatePoolOdds(rawCards)
+      : rawCards;
+    const oddsInfo = typeof this.gachaModel.getCurrentOddsDisplay === 'function'
+      ? this.gachaModel.getCurrentOddsDisplay()
+      : null;
     const pulledIds = new Set(
       this.wikipediaModel && Array.isArray(this.wikipediaModel._recentPulledIds)
         ? this.wikipediaModel._recentPulledIds.map(v => String(v))
@@ -631,7 +826,7 @@ export class AppController {
           { label: 'Total Cards', val: allCards.length, cls: 'accent-gold' },
           { label: 'Unseen in Pool', val: unseenCount, cls: 'accent-cyan' },
           { label: 'DB Known Keys', val: dbCount, cls: 'accent-pink' },
-          { label: 'Active Universe', val: String(this.userProfileModel.fields.universe || 'historical').toUpperCase(), cls: '' }
+          { label: 'Live Odds', val: oddsInfo ? `R ${oddsInfo.rates.rare.toFixed(1)}% · M ${oddsInfo.rates.myth.toFixed(1)}%` : '—', cls: '' }
         ].map(stat => {
           const box = document.createElement('div');
           box.className = `admin-stat-box ${stat.cls}`.trim();
@@ -712,14 +907,20 @@ export class AppController {
       countrySpan.textContent = countryVal;
       const lifeSpan = document.createElement('span');
       lifeSpan.textContent = `${c.birth ?? '?'} – ${c.death || 'present'}`;
-      meta.append(uniPill, countrySpan, lifeSpan);
+      const ownSpan = document.createElement('span');
+      ownSpan.className = 'admin-meta-pill';
+      ownSpan.textContent = c.isOwned
+        ? `OWNED · ×${Number(c.dupPenalty ?? 1).toFixed(2)}`
+        : 'NEW · ×1.00';
+      meta.append(uniPill, countrySpan, lifeSpan, ownSpan);
       main.append(nameEl, meta);
 
       const right = document.createElement('div');
       right.className = 'admin-row-right';
       const scoreEl = document.createElement('span');
       scoreEl.className = 'admin-score-text';
-      scoreEl.textContent = c.score != null ? `${c.score}%` : '—';
+      const relStr = c.relativeOddsPct != null ? ` (${Number(c.relativeOddsPct).toFixed(1)}%)` : '';
+      scoreEl.textContent = c.score != null ? `${c.score}%${relStr}` : '—';
       const tier = ['myth', 'rare', 'mid', 'common'].includes(c.tier) ? c.tier : 'common';
       const badge = document.createElement('span');
       badge.className = `admin-rarity-badge admin-rarity-${tier}`;
@@ -1009,6 +1210,9 @@ export class AppController {
     if (this.settingsView) {
       this.settingsView.applyLanguage(this.userProfileModel.lang);
     }
+    if (this.phaseBView) {
+      this.phaseBView.refreshAllBadges();
+    }
   }
 
   initSettingsModal() {
@@ -1019,6 +1223,7 @@ export class AppController {
 
   initMuseumModal() {
     this.$('#btnInv').onclick = () => {
+      if (this.phaseBView) this.phaseBView.switchMuseumTab('collection');
       this.cardView.renderInventoryGrid(
         this.inventoryModel,
         this.userProfileModel,

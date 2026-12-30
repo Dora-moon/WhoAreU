@@ -86,6 +86,8 @@ export class GachaController {
     this.isBusy = false;
     this.currentCard = null;
     this.lastInput = null;
+    this.onOpenShop = null;
+    this.onPhaseBUiUpdate = null;
 
     this.init();
   }
@@ -133,10 +135,17 @@ export class GachaController {
       this.cardView.primeCustomAudio();
     }
 
-    // Deduct gems and increment spin counter
+    // Deduct gems, increment spin counter, consume luck buff & track quests
     this.userProfileModel.deductGems(spinCost);
     this.userProfileModel.incrementTotalSpins(1);
+    if (typeof this.userProfileModel.consumeLuckBuffSpins === 'function') {
+      this.userProfileModel.consumeLuckBuffSpins(1);
+    }
+    if (typeof this.userProfileModel.trackQuestEvent === 'function') {
+      this.userProfileModel.trackQuestEvent('spin', 1);
+    }
     this.cardView.updateGemsBadge(this.userProfileModel.getGems());
+    if (typeof this.onPhaseBUiUpdate === 'function') this.onPhaseBUiUpdate();
 
     const t = (k, v) => this.userProfileModel.t(k, v);
 
@@ -234,9 +243,20 @@ export class GachaController {
         this.cardView.playCustomAudio(winner.customAudio, this.userProfileModel.lang === 'vi');
       }
 
-      // Update pity system
+      // Update pity system & personal pull stats
       this.gachaModel.recordWinnerTier(winner.tier);
+      if (this.userProfileModel && typeof this.userProfileModel.recordPullStats === 'function') {
+        this.userProfileModel.recordPullStats(winner);
+      }
+      if (this.companionBotView && (winner.tier === 'rare' || winner.tier === 'myth')) {
+        this.companionBotView.triggerMood('celebrate', 1600);
+      }
       this.renderInitialPity();
+
+      // Badges trigger for 1X spin
+      if (this.userProfileModel && typeof this.userProfileModel.checkAndUnlockBadges === 'function') {
+        this.userProfileModel.checkAndUnlockBadges('spin', { card: winner, tier: winner.tier, score: winner.score });
+      }
 
       // Trigger audio fanfare and screen effects
       this.audioView.win(winner.tier);
@@ -274,12 +294,28 @@ export class GachaController {
   }
 
   async handleMultiPull(count = 10) {
-    if (this.isBusy) return;
+    if (this.isBusy) return { blocked: true, reason: 'busy' };
 
-    const multiCost = count * 160;
-    if (this.userProfileModel.getGems() < multiCost) {
-      this.cardView.toast(this.userProfileModel.t('notEnoughGems', { cost: multiCost }));
-      return;
+    const t = (k, v) => this.userProfileModel.t(k, v);
+    const isVi = this.userProfileModel.lang === 'vi';
+
+    // Strict 10X Ticket Gate — SPIN 10X requires tickets_x10 >= 1 and does NOT charge Gems
+    const tickets = typeof this.userProfileModel.getTicketsX10 === 'function'
+      ? this.userProfileModel.getTicketsX10()
+      : 0;
+    if (tickets < 1) {
+      const msg = isVi
+        ? '🎟️ Bạn cần ít nhất 1 Vé Quay X10 để quay 10 lần! Mở Cửa hàng để mua ngay.'
+        : '🎟️ You need at least 1 10X Spin Ticket! Open the Shop to buy one.';
+      this.cardView.toast(msg);
+      if (typeof this.onOpenShop === 'function') this.onOpenShop();
+      return { blocked: true, reason: 'no_ticket' };
+    }
+
+    // Consume 1 ticket immediately (no Gems deducted on spin)
+    this.userProfileModel.consumeTicketX10();
+    if (typeof this.userProfileModel.checkAndUnlockBadges === 'function') {
+      this.userProfileModel.checkAndUnlockBadges('ticket_x10');
     }
 
     this.isBusy = true;
@@ -289,12 +325,16 @@ export class GachaController {
       this.cardView.primeCustomAudio();
     }
 
-    // Deduct gems and increment spin counter
-    this.userProfileModel.deductGems(multiCost);
+    // Increment spin counter, consume luck buff & track quests
     this.userProfileModel.incrementTotalSpins(count);
+    if (typeof this.userProfileModel.consumeLuckBuffSpins === 'function') {
+      this.userProfileModel.consumeLuckBuffSpins(count);
+    }
+    if (typeof this.userProfileModel.trackQuestEvent === 'function') {
+      this.userProfileModel.trackQuestEvent('spin', count);
+    }
     this.cardView.updateGemsBadge(this.userProfileModel.getGems());
-
-    const t = (k, v) => this.userProfileModel.t(k, v);
+    if (typeof this.onPhaseBUiUpdate === 'function') this.onPhaseBUiUpdate();
 
     try {
       this.rouletteView.setPulling(true);
@@ -356,6 +396,21 @@ export class GachaController {
       // This is local-first: even if /api/character-pool is empty or offline,
       // the 10X pull still lands in the inventory.
       this._savePullsToInventory(pulls, inp);
+
+      // Badges & personal pull stats for each pulled card in 10X batch
+      if (this.userProfileModel) {
+        pulls.forEach(card => {
+          if (typeof this.userProfileModel.recordPullStats === 'function') {
+            this.userProfileModel.recordPullStats(card);
+          }
+          if (typeof this.userProfileModel.checkAndUnlockBadges === 'function') {
+            this.userProfileModel.checkAndUnlockBadges('spin', { card, tier: card.tier, score: card.score });
+          }
+        });
+      }
+      if (this.companionBotView && bestCard && (bestCard.tier === 'rare' || bestCard.tier === 'myth')) {
+        this.companionBotView.triggerMood('celebrate', 1800);
+      }
 
       // Wheel preview of the best card
       const { list } = this.gachaModel.buildWheel(pool, false);

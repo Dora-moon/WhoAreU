@@ -38,6 +38,7 @@ export class MiniGameView {
     this.missionTitleEl = this.$('#minigameMissionTitle');
     this.objectiveHintEl = this.$('#minigameObjectiveHint');
     this.missionAvatarEl = this.$('#minigameMissionAvatar');
+    this.heartsEl = this.$('#minigameHearts');
     this.startBtn = this.$('#minigameStart');
     this.skipBtn = this.$('#minigameSkip');
 
@@ -76,6 +77,9 @@ export class MiniGameView {
     if (this.hintEl) this.hintEl.textContent = meta.controls;
     if (this.scoreEl) this.scoreEl.textContent = 'Score: 0';
     if (this.timerEl) this.timerEl.textContent = 'Time: 0s';
+    if (opts.hearts !== undefined && opts.maxHearts !== undefined) {
+      this.renderHearts(opts.hearts, opts.maxHearts);
+    }
     if (this.startBtn) this.startBtn.hidden = false;
     if (this.skipBtn) this.skipBtn.hidden = false;
 
@@ -87,6 +91,15 @@ export class MiniGameView {
     }
 
     this._showStartScreen(meta, missionTitle, objectiveHint);
+  }
+
+  renderHearts(hearts, maxHearts = 3) {
+    if (!this.heartsEl) return;
+    const h = Math.max(0, Math.floor(Number(hearts) || 0));
+    const max = Math.max(1, Math.floor(Number(maxHearts) || 3));
+    const filled = '❤️'.repeat(Math.min(h, max));
+    const empty = '🖤'.repeat(Math.max(0, max - h));
+    this.heartsEl.textContent = `${filled}${empty} ${h}/${max}`;
   }
 
   _renderMissionBanner(missionTitle, objectiveHint, characterImg) {
