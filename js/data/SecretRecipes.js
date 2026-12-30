@@ -60,8 +60,8 @@ export const SECRET_RECIPES = [{
             era: 'any'
         },
         dropChance: 1.0,
-        customImage: '/assets/mythic/bk.png',
-        customAudio: '/assets/mythic/bk.mp3',
+        customImage: '/js/data/assets/mythic/bk.png',
+        customAudio: '/js/data/assets/mythic/bk.mp3',
         customIntro: 'Một thực thể sẽ gay được nhà phát triển ưu ái thêm vô với mục địch chơi ngu.',
         goalObjective: 'Hoàn thành chuỗi thử thách để xác nhận tham ra ông bố đơn thân.',
         miniGames: ['dino_runner', 'green_zone_timing', 'puzzle_unlock', 'lockpick_dial']
@@ -79,7 +79,7 @@ export const SECRET_RECIPES = [{
             era: 'any'
         },
         dropChance: 0.05,
-        customImage: '/assets/mythic/chronomancer.png',
+        customImage: '/js/data/assets/mythic/chronomancer.png',
         customAudio: '/assets/mythic/chronomancer.mp3',
         customIntro: 'A rogue archivist who stitches timelines back together with pocket-watch thread.',
         goalObjective: 'Recover the missing hour from the Timeline before it collapses.',
