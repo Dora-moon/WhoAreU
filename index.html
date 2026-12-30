@@ -35,6 +35,7 @@
         <div class="tools">
             <button class="ib ib-gems" id="btnGems" type="button" data-i18n-title="gemTip" title="Diamonds &amp; Gems — Click to claim Daily Bonus">💎 <span id="gemCount">1600</span></button>
             <button class="ib" id="btnInv" type="button" data-i18n-title="invTip">🏛️ <span id="invCount">0</span></button>
+            <button class="ib ib-admin" id="btnAdminPool" type="button" hidden data-i18n-title="adminPoolTip" title="Open Admin Control Panel"><span>🛠️</span><span>Admin</span></button>
             <button class="ib ib-profile" id="btnProfile" type="button" data-i18n-title="profileTip">🧑 <span id="hdrProfileName">Profile</span></button>
             <button class="ib" id="btnLang" type="button" data-i18n-title="langTip">EN</button>
             <button class="ib" id="btnTheme" type="button" data-i18n-title="themeTip">🌙</button>
@@ -59,9 +60,6 @@
             </button>
                         <button class="pull pull-10x" id="pull10xBtn" type="button">
               <span>⚡</span> <span data-i18n="pull10x">SPIN 10X</span>
-            </button>
-                        <button class="pull admin-pool-btn" id="btnAdminPool" type="button" hidden data-i18n-title="adminPoolTip" title="Open Admin Pool Inspector">
-              <span>👁️</span> <span>Soi Pool Gacha</span>
             </button>
                     </div>
 
@@ -301,6 +299,14 @@
             <h2 data-i18n="profileH">🧑 Your Profile — Traveler in History</h2>
             <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
         </div>
+        <div class="profile-uid-box">
+            <label for="uCustomId">🔑 Account / Custom User ID</label>
+            <div class="profile-uid-row">
+                <input id="uCustomId" maxlength="40" autocomplete="off" spellcheck="false" placeholder="e.g. player_01 (3-40 chars)">
+                <button class="btn" id="btnSwitchUserId" type="button">Load / Switch ID</button>
+            </div>
+            <p class="profile-uid-status" id="uCustomIdStatus">Active ID: —</p>
+        </div>
         <label for="uName" data-i18n="userName">Your Name</label>
         <div class="row">
             <input id="uName" maxlength="40" autocomplete="off">
@@ -412,18 +418,134 @@
         </div>
     </dialog>
 
-    <!-- Admin Character Pool Drawer / Dialog -->
+    <!-- Admin Control Panel Dialog (Admin Mode Only) -->
     <dialog id="adminPoolDlg" class="admin-pool-drawer">
-        <div class="dhead">
-            <h2 data-i18n="adminPoolH">🛠️ Character Pool &amp; Entity Inspector</h2>
-            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
+        <div class="admin-sticky-top">
+            <div class="dhead admin-modal-header">
+                <div class="admin-title-group">
+                    <h2 data-i18n="adminPoolH">🛠️ Admin Control Panel</h2>
+                    <span class="admin-dev-pill">DEV MODE</span>
+                </div>
+                <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
+            </div>
+            <nav class="admin-tabs" role="tablist" aria-label="Admin Control Panel Tabs">
+                <button class="admin-tab is-active" type="button" role="tab" aria-selected="true" data-admin-tab="pool">
+                    <span>🗂️</span><span>Pool Inspector</span>
+                </button>
+                <button class="admin-tab" type="button" role="tab" aria-selected="false" data-admin-tab="rates">
+                    <span>🎚️</span><span>Drop Rates &amp; Gacha Tuning</span>
+                </button>
+                <button class="admin-tab" type="button" role="tab" aria-selected="false" data-admin-tab="recipes">
+                    <span>★</span><span>Mythic / Limit Recipes</span>
+                </button>
+            </nav>
         </div>
+
         <div class="admin-pool-body" id="adminPoolBody">
-            <div class="admin-pool-stats" id="adminPoolStats"></div>
-            <h3 class="admin-section-title">★ Recipes / Limit Cards</h3>
-            <div class="admin-recipe-list" id="adminRecipeList"></div>
-            <h3 class="admin-section-title">Character Pool</h3>
-            <div class="admin-pool-list" id="adminPoolList"></div>
+            <!-- Tab 1: Pool Inspector -->
+            <section class="admin-tab-panel is-active" id="adminTabPool" data-admin-panel="pool" role="tabpanel">
+                <div class="admin-pool-stats" id="adminPoolStats"></div>
+                <div class="admin-toolbar">
+                    <input type="search" id="adminPoolSearch" class="admin-search-input" placeholder="🔍 Search name, country, universe, role..." autocomplete="off">
+                    <div class="admin-filter-chips" id="adminPoolFilters">
+                        <button type="button" class="admin-chip is-active" data-pool-filter="all">All</button>
+                        <button type="button" class="admin-chip" data-pool-filter="historical">Historical</button>
+                        <button type="button" class="admin-chip" data-pool-filter="fictional">Fictional</button>
+                        <button type="button" class="admin-chip" data-pool-filter="has_image">Has Image</button>
+                    </div>
+                </div>
+                <div class="admin-pool-list" id="adminPoolList"></div>
+            </section>
+
+            <!-- Tab 2: Drop Rates & Gacha Tuning -->
+            <section class="admin-tab-panel" id="adminTabRates" data-admin-panel="rates" role="tabpanel" hidden>
+                <div class="admin-card-section admin-accent-gold">
+                    <div class="admin-card-head">
+                        <div>
+                            <h3 class="admin-section-title">⚖️ Rarity Weights &amp; Live % Preview</h3>
+                            <p class="admin-section-sub" id="adminRateStatus">Using default weights.</p>
+                        </div>
+                        <button type="button" class="admin-mini-btn" id="btnResetAdminRates">↺ Reset Default Rates</button>
+                    </div>
+                    <div class="admin-rate-bar" id="adminRateBar" aria-label="Normalized probability distribution"></div>
+                    <div class="admin-rate-rows" id="adminRateRows">
+                        <div class="admin-rate-row" data-tier="common">
+                            <span class="admin-tier-label"><i class="admin-dot dot-common"></i>Common</span>
+                            <input type="range" min="0" max="100" step="1" class="admin-rate-slider" data-tier-slider="common" aria-label="Common weight slider">
+                            <input type="number" min="0" max="1000" step="1" class="admin-rate-num" data-tier-num="common" aria-label="Common weight">
+                            <span class="admin-rate-pct" data-tier-pct="common">0%</span>
+                        </div>
+                        <div class="admin-rate-row" data-tier="mid">
+                            <span class="admin-tier-label"><i class="admin-dot dot-mid"></i>Mid</span>
+                            <input type="range" min="0" max="100" step="1" class="admin-rate-slider" data-tier-slider="mid" aria-label="Mid weight slider">
+                            <input type="number" min="0" max="1000" step="1" class="admin-rate-num" data-tier-num="mid" aria-label="Mid weight">
+                            <span class="admin-rate-pct" data-tier-pct="mid">0%</span>
+                        </div>
+                        <div class="admin-rate-row" data-tier="rare">
+                            <span class="admin-tier-label"><i class="admin-dot dot-rare"></i>Rare</span>
+                            <input type="range" min="0" max="100" step="1" class="admin-rate-slider" data-tier-slider="rare" aria-label="Rare weight slider">
+                            <input type="number" min="0" max="1000" step="1" class="admin-rate-num" data-tier-num="rare" aria-label="Rare weight">
+                            <span class="admin-rate-pct" data-tier-pct="rare">0%</span>
+                        </div>
+                        <div class="admin-rate-row" data-tier="myth">
+                            <span class="admin-tier-label"><i class="admin-dot dot-myth"></i>Mythic</span>
+                            <input type="range" min="0" max="100" step="1" class="admin-rate-slider" data-tier-slider="myth" aria-label="Mythic weight slider">
+                            <input type="number" min="0" max="1000" step="1" class="admin-rate-num" data-tier-num="myth" aria-label="Mythic weight">
+                            <span class="admin-rate-pct" data-tier-pct="myth">0%</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="admin-tuning-grid">
+                    <div class="admin-card-section admin-accent-cyan">
+                        <div class="admin-card-head">
+                            <div>
+                                <h3 class="admin-section-title">🎯 Pity Controls</h3>
+                                <p class="admin-section-sub">Guarantees Rare+ when counter hits 10/10.</p>
+                            </div>
+                            <span class="admin-value-badge" id="adminPityValue">0 / 10</span>
+                        </div>
+                        <div class="admin-pity-controls">
+                            <input type="range" id="adminPitySlider" min="0" max="10" step="1" value="0" aria-label="Pity counter slider">
+                            <input type="number" id="adminPityInput" class="admin-rate-num" min="0" max="10" step="1" value="0" aria-label="Pity counter">
+                        </div>
+                        <div class="admin-btn-row">
+                            <button type="button" class="admin-action-btn" id="btnAdminPityReset">Reset (0/10)</button>
+                            <button type="button" class="admin-action-btn accent-gold" id="btnAdminPityMax">⚡ Trigger Next Pity (10/10)</button>
+                        </div>
+                    </div>
+
+                    <div class="admin-card-section admin-accent-pink">
+                        <div class="admin-card-head">
+                            <div>
+                                <h3 class="admin-section-title">💎 Gem Controls</h3>
+                                <p class="admin-section-sub">Updates local state &amp; syncs to Neon DB.</p>
+                            </div>
+                            <span class="admin-value-badge" id="adminGemsValue">1,600</span>
+                        </div>
+                        <div class="admin-btn-row admin-gems-row">
+                            <button type="button" class="admin-action-btn accent-cyan" id="btnAdminGemsAdd10k">+10,000</button>
+                            <button type="button" class="admin-action-btn accent-pink" id="btnAdminGemsMax">999,999,999</button>
+                            <button type="button" class="admin-action-btn" id="btnAdminGemsReset">Reset Gems (1,600)</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Tab 3: Mythic / Limit Recipes -->
+            <section class="admin-tab-panel" id="adminTabRecipes" data-admin-panel="recipes" role="tabpanel" hidden>
+                <div class="admin-toggle-banner">
+                    <div class="admin-toggle-copy">
+                        <strong>Override Recipe Drop Rate to 100%</strong>
+                        <span>Bypass <code>dropChance</code> RNG on matching 1X rolls without editing <code>SecretRecipes.js</code>.</span>
+                    </div>
+                    <label class="admin-switch" aria-label="Override Recipe Drop Rate to 100%">
+                        <input type="checkbox" id="adminForceRecipe100">
+                        <span class="admin-switch-track"></span>
+                    </label>
+                </div>
+                <div class="admin-recipe-list" id="adminRecipeList"></div>
+            </section>
         </div>
     </dialog>
 

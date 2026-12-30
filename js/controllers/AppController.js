@@ -6,7 +6,7 @@
 
 import { UserProfileModel, COUNTRIES } from '../models/UserProfileModel.js';
 import { WikipediaModel } from '../models/WikipediaModel.js';
-import { GachaModel } from '../models/GachaModel.js';
+import { GachaModel, DEFAULT_RARITY_WEIGHTS, PITY_MAX, TIERS } from '../models/GachaModel.js';
 import { StoryModel, DEF_MODELS } from '../models/StoryModel.js';
 import { InventoryModel } from '../models/InventoryModel.js';
 import { SECRET_RECIPES } from '../data/SecretRecipes.js';
@@ -43,6 +43,13 @@ export class AppController {
     this.inventoryModel.userProfileModel = this.userProfileModel;
     this.userProfileModel.inventoryModel = this.inventoryModel;
     this.userProfileModel.gachaModel = this.gachaModel;
+    this.gachaModel.userProfileModel = this.userProfileModel;
+
+    // Admin Control Panel UI state
+    this._adminActiveTab = 'pool';
+    this._adminPoolFilter = 'all';
+    this._adminPoolSearch = '';
+    this._adminControlsBound = false;
 
     // Easter egg state
     this.logoTaps = 0;
@@ -197,6 +204,39 @@ export class AppController {
     this.profileView.updateYearDisplay(this.userProfileModel.fields.year, this.userProfileModel);
     this.profileView.updateAbsurdDisplay(this.userProfileModel.fields.absurd, this.userProfileModel);
     this.profileView.updateLocks(this.userProfileModel.locks, this.userProfileModel);
+    this.profileView.updateUserIdDisplay(this.userProfileModel.getUserId());
+
+    // Bind Custom User ID switch/load inside #profileDlg
+    this.profileView.bindSwitchUserId(async rawId => {
+      const btn = this.profileView.btnSwitchUserId;
+      if (btn) btn.disabled = true;
+      this.profileView.updateUserIdDisplay(rawId, '⏳ Loading account state...');
+      try {
+        const res = await this.userProfileModel.switchUserId(
+          rawId,
+          this.inventoryModel,
+          this.gachaModel
+        );
+        if (!res.success) {
+          this.profileView.updateUserIdDisplay(this.userProfileModel.getUserId(), `⚠️ ${res.error}`);
+          this.cardView.toast(`⚠️ ${res.error}`);
+          return;
+        }
+        this.profileView.syncFormValues(this.userProfileModel.fields, this.userProfileModel);
+        this.profileView.updateUserIdDisplay(
+          res.userId,
+          `✅ Active ID: ${res.userId} (${res.hydrated ? 'synced from DB' : 'fresh local/new ID'})`
+        );
+        this.cardView.updateGemsBadge(this.userProfileModel.getGems());
+        this.cardView.updateInventoryBadge(this.inventoryModel.getCount());
+        if (this.gachaController) this.gachaController.renderInitialPity();
+        this.userProfileModel.checkAdminTrigger();
+        this.updateAdminBadge();
+        this.cardView.toast(`🔑 Switched to account: ${res.userId}`);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
 
     // Check the admin trigger on initial load — the user may already have
     // saved the trigger profile in localStorage.
@@ -350,11 +390,8 @@ export class AppController {
           storySec.hidden = true;
         }
 
-        // Close any drawers or modals
-        document.querySelectorAll('.modal.active, .drawer.open, .admin-pool-drawer').forEach(el => {
-          if (typeof el.close === 'function') {
-            try { el.close(); } catch (_) { el.removeAttribute('open'); }
-          }
+        // Close any drawers or modals (do NOT set hidden=true on native <dialog> elements)
+        document.querySelectorAll('.modal.active, .drawer.open').forEach(el => {
           el.classList.remove('active', 'open');
           el.hidden = true;
         });
@@ -371,88 +408,482 @@ export class AppController {
     }
   }
 
+  _escapeHtml(str) {
+    return String(str ?? '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[ch]));
+  }
+
+  _getAdminPoolCards() {
+    if (this.gachaController && Array.isArray(this.gachaController.lastPool) && this.gachaController.lastPool.length) {
+      return this.gachaController.lastPool;
+    }
+    if (this.wikipediaModel && Array.isArray(this.wikipediaModel._prefetchPool) && this.wikipediaModel._prefetchPool.length) {
+      return this.wikipediaModel._prefetchPool;
+    }
+    return this.wikipediaModel.offlinePool(500, 2026);
+  }
+
+  _switchAdminTab(tabKey) {
+    const valid = ['pool', 'rates', 'recipes'];
+    this._adminActiveTab = valid.includes(tabKey) ? tabKey : 'pool';
+    this.$$('[data-admin-tab]').forEach(btn => {
+      const active = btn.dataset.adminTab === this._adminActiveTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    this.$$('[data-admin-panel]').forEach(panel => {
+      const active = panel.dataset.adminPanel === this._adminActiveTab;
+      panel.classList.toggle('is-active', active);
+      panel.hidden = !active;
+    });
+  }
+
+  _bindAdminPanelControls() {
+    if (this._adminControlsBound) return;
+    this._adminControlsBound = true;
+
+    // Tab buttons
+    this.$$('[data-admin-tab]').forEach(btn => {
+      btn.onclick = () => this._switchAdminTab(btn.dataset.adminTab);
+    });
+
+    // Tab 1: Search & Filter Chips
+    const searchInput = this.$('#adminPoolSearch');
+    if (searchInput) {
+      searchInput.addEventListener('input', () => {
+        this._adminPoolSearch = searchInput.value.trim().toLowerCase();
+        this._renderAdminPoolTab();
+      });
+    }
+    this.$$('[data-pool-filter]').forEach(chip => {
+      chip.onclick = () => {
+        this._adminPoolFilter = chip.dataset.poolFilter || 'all';
+        this.$$('[data-pool-filter]').forEach(c => {
+          c.classList.toggle('is-active', c === chip);
+        });
+        this._renderAdminPoolTab();
+      };
+    });
+
+    // Tab 2: Drop Rate sliders & number inputs
+    const applyRateFromInputs = () => {
+      const next = {};
+      TIERS.forEach(tier => {
+        const num = this.$(`[data-tier-num="${tier}"]`);
+        const val = num ? Math.max(0, Number(num.value) || 0) : DEFAULT_RARITY_WEIGHTS[tier];
+        next[tier] = val;
+      });
+      this.gachaModel.setAdminRateOverrides(next);
+      this._renderAdminRatesPreview(next, true);
+    };
+
+    TIERS.forEach(tier => {
+      const slider = this.$(`[data-tier-slider="${tier}"]`);
+      const num = this.$(`[data-tier-num="${tier}"]`);
+      if (slider && num) {
+        slider.addEventListener('input', () => {
+          num.value = slider.value;
+          applyRateFromInputs();
+        });
+        num.addEventListener('input', () => {
+          const clamped = Math.max(0, Number(num.value) || 0);
+          slider.value = String(Math.min(100, clamped));
+          applyRateFromInputs();
+        });
+      }
+    });
+
+    const btnResetRates = this.$('#btnResetAdminRates');
+    if (btnResetRates) {
+      btnResetRates.onclick = () => {
+        this.gachaModel.resetAdminRateOverrides();
+        this._renderAdminRatesTab();
+        this.cardView.toast('🛠️ Admin: Drop rates reset to defaults');
+      };
+    }
+
+    // Tab 2: Pity Controls
+    const setAdminPity = val => {
+      const clamped = Math.max(0, Math.min(PITY_MAX, Math.round(Number(val) || 0)));
+      this.gachaModel.setPity(clamped);
+      if (this.gachaController) this.gachaController.renderInitialPity();
+      this._renderAdminPityDisplay();
+    };
+    const pitySlider = this.$('#adminPitySlider');
+    const pityInput = this.$('#adminPityInput');
+    if (pitySlider) pitySlider.addEventListener('input', () => setAdminPity(pitySlider.value));
+    if (pityInput) pityInput.addEventListener('input', () => setAdminPity(pityInput.value));
+
+    const btnPityReset = this.$('#btnAdminPityReset');
+    if (btnPityReset) {
+      btnPityReset.onclick = () => {
+        setAdminPity(0);
+        this.cardView.toast('🛠️ Admin: Pity reset to 0/10');
+      };
+    }
+    const btnPityMax = this.$('#btnAdminPityMax');
+    if (btnPityMax) {
+      btnPityMax.onclick = () => {
+        setAdminPity(PITY_MAX);
+        this.cardView.toast('🛠️ Admin: Next pull guaranteed Rare+ (10/10)');
+      };
+    }
+
+    // Tab 2: Gem Controls
+    const btnGemsAdd10k = this.$('#btnAdminGemsAdd10k');
+    if (btnGemsAdd10k) {
+      btnGemsAdd10k.onclick = () => {
+        this.userProfileModel.addGems(10000);
+        this._renderAdminGemsDisplay();
+        this.audioView.chime();
+        this.cardView.toast('🛠️ Admin: +10,000 Gems added');
+      };
+    }
+    const btnGemsMax = this.$('#btnAdminGemsMax');
+    if (btnGemsMax) {
+      btnGemsMax.onclick = () => {
+        this.userProfileModel.setGems(999999999);
+        this._renderAdminGemsDisplay();
+        this.audioView.chime();
+        this.cardView.toast('🛠️ Admin: Gems set to 999,999,999');
+      };
+    }
+    const btnGemsReset = this.$('#btnAdminGemsReset');
+    if (btnGemsReset) {
+      btnGemsReset.onclick = () => {
+        this.userProfileModel.setGems(1600);
+        this._renderAdminGemsDisplay();
+        this.cardView.toast('🛠️ Admin: Gems reset to 1,600');
+      };
+    }
+
+    // Tab 3: Force 100% Recipe Drop toggle
+    const forceToggle = this.$('#adminForceRecipe100');
+    if (forceToggle) {
+      forceToggle.addEventListener('change', () => {
+        const enabled = Boolean(forceToggle.checked);
+        this.gachaModel.setForceRecipe100(enabled);
+        this.cardView.toast(
+          enabled
+            ? '🛠️ Admin: Recipe drop rate overridden to 100%'
+            : '🛠️ Admin: Recipe drop rate restored to normal'
+        );
+      });
+    }
+  }
+
+  _renderAdminPoolTab() {
+    const statsEl = this.$('#adminPoolStats');
+    const listEl = this.$('#adminPoolList');
+    if (!listEl) return;
+
+    const allCards = this._getAdminPoolCards();
+    const pulledIds = new Set(
+      this.wikipediaModel && Array.isArray(this.wikipediaModel._recentPulledIds)
+        ? this.wikipediaModel._recentPulledIds.map(v => String(v))
+        : []
+    );
+    const dbCount = this.wikipediaModel && this.wikipediaModel._knownDbKeys
+      ? this.wikipediaModel._knownDbKeys.size
+      : 0;
+    const isCardSeen = c => {
+      if (!c) return false;
+      const key = this.wikipediaModel && typeof this.wikipediaModel._makeCharKey === 'function'
+        ? this.wikipediaModel._makeCharKey(c)
+        : '';
+      return (c.pageid != null && pulledIds.has(String(c.pageid))) || (key && pulledIds.has(key));
+    };
+    const unseenCount = allCards.filter(c => !isCardSeen(c)).length;
+
+    if (statsEl) {
+      statsEl.replaceChildren(
+        ...[
+          { label: 'Total Cards', val: allCards.length, cls: 'accent-gold' },
+          { label: 'Unseen in Pool', val: unseenCount, cls: 'accent-cyan' },
+          { label: 'DB Known Keys', val: dbCount, cls: 'accent-pink' },
+          { label: 'Active Universe', val: String(this.userProfileModel.fields.universe || 'historical').toUpperCase(), cls: '' }
+        ].map(stat => {
+          const box = document.createElement('div');
+          box.className = `admin-stat-box ${stat.cls}`.trim();
+          const lbl = document.createElement('span');
+          lbl.className = 'admin-stat-label';
+          lbl.textContent = stat.label;
+          const val = document.createElement('span');
+          val.className = 'admin-stat-val';
+          val.textContent = String(stat.val);
+          box.append(lbl, val);
+          return box;
+        })
+      );
+    }
+
+    const q = this._adminPoolSearch;
+    const filter = this._adminPoolFilter;
+    const filtered = allCards.filter(c => {
+      if (!c) return false;
+      const uni = String(c.universe || '').toLowerCase();
+      const hasImg = Boolean(c.customImage || c.img);
+      if (filter === 'historical' && uni !== 'historical') return false;
+      if (filter === 'fictional' && uni !== 'fictional') return false;
+      if (filter === 'has_image' && !hasImg) return false;
+      if (q) {
+        const hay = `${c.name || ''} ${c.title || ''} ${c.countryId || ''} ${uni} ${c.targetRole || ''} ${c.desc || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'admin-empty-state';
+      empty.textContent = 'No characters match the current search/filter.';
+      listEl.replaceChildren(empty);
+      return;
+    }
+
+    listEl.replaceChildren(...filtered.slice(0, 150).map(c => {
+      const row = document.createElement('div');
+      row.className = 'admin-pool-row';
+
+      const thumb = document.createElement('div');
+      thumb.className = 'admin-row-thumb';
+      const imgUrl = c.customImage || c.img;
+      const initials = this.cardView ? this.cardView.initials(c.name || '?') : '?';
+      if (imgUrl && this.cardView._isSafeCustomUrl(imgUrl)) {
+        const img = document.createElement('img');
+        img.src = imgUrl;
+        img.alt = c.name || '';
+        img.loading = 'lazy';
+        img.referrerPolicy = 'no-referrer';
+        img.onerror = () => {
+          img.remove();
+          thumb.textContent = initials;
+        };
+        thumb.appendChild(img);
+      } else {
+        thumb.textContent = initials;
+      }
+
+      const main = document.createElement('div');
+      main.className = 'admin-row-main';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'admin-row-name';
+      nameEl.textContent = c.name || c.title || 'Unknown';
+
+      const meta = document.createElement('div');
+      meta.className = 'admin-row-meta';
+      const uniPill = document.createElement('span');
+      uniPill.className = 'admin-meta-pill';
+      uniPill.textContent = c.universe || 'historical';
+      const countrySpan = document.createElement('span');
+      const countryVal = c.countryId && c.countryId !== 'any'
+        ? this.userProfileModel.getCountryLabel(c.countryId, this.userProfileModel.lang)
+        : 'Global';
+      countrySpan.textContent = countryVal;
+      const lifeSpan = document.createElement('span');
+      lifeSpan.textContent = `${c.birth ?? '?'} – ${c.death || 'present'}`;
+      meta.append(uniPill, countrySpan, lifeSpan);
+      main.append(nameEl, meta);
+
+      const right = document.createElement('div');
+      right.className = 'admin-row-right';
+      const scoreEl = document.createElement('span');
+      scoreEl.className = 'admin-score-text';
+      scoreEl.textContent = c.score != null ? `${c.score}%` : '—';
+      const tier = ['myth', 'rare', 'mid', 'common'].includes(c.tier) ? c.tier : 'common';
+      const badge = document.createElement('span');
+      badge.className = `admin-rarity-badge admin-rarity-${tier}`;
+      badge.textContent = tier === 'myth' ? 'MYTHIC' : tier.toUpperCase();
+      right.append(scoreEl, badge);
+
+      row.append(thumb, main, right);
+      return row;
+    }));
+  }
+
+  _renderAdminRatesPreview(weights, isCustom) {
+    const rates = this.gachaModel.getNormalizedRates(weights);
+    const bar = this.$('#adminRateBar');
+    if (bar) {
+      bar.replaceChildren(...['common', 'mid', 'rare', 'myth'].map(tier => {
+        const seg = document.createElement('div');
+        seg.className = `admin-rate-seg seg-${tier}`;
+        seg.style.width = `${rates[tier]}%`;
+        seg.title = `${tier.toUpperCase()}: ${rates[tier].toFixed(2)}%`;
+        return seg;
+      }));
+    }
+    TIERS.forEach(tier => {
+      const pctEl = this.$(`[data-tier-pct="${tier}"]`);
+      if (pctEl) pctEl.textContent = `${rates[tier].toFixed(1)}%`;
+    });
+    const statusEl = this.$('#adminRateStatus');
+    if (statusEl) {
+      statusEl.textContent = isCustom
+        ? 'Custom override active (saved in wg_admin_rates_v1).'
+        : 'Using default drop rate weights.';
+    }
+  }
+
+  _renderAdminPityDisplay() {
+    const pity = Math.max(0, Math.min(PITY_MAX, this.gachaModel.getPity()));
+    const valEl = this.$('#adminPityValue');
+    const slider = this.$('#adminPitySlider');
+    const input = this.$('#adminPityInput');
+    if (valEl) valEl.textContent = `${pity} / ${PITY_MAX}`;
+    if (slider) slider.value = String(pity);
+    if (input) input.value = String(pity);
+  }
+
+  _renderAdminGemsDisplay() {
+    const gemsEl = this.$('#adminGemsValue');
+    if (gemsEl) {
+      gemsEl.textContent = Number(this.userProfileModel.getGems() || 0).toLocaleString('en-US');
+    }
+  }
+
+  _renderAdminRatesTab() {
+    const overrides = this.gachaModel.getAdminRateOverrides();
+    const weights = overrides || { ...DEFAULT_RARITY_WEIGHTS };
+    TIERS.forEach(tier => {
+      const slider = this.$(`[data-tier-slider="${tier}"]`);
+      const num = this.$(`[data-tier-num="${tier}"]`);
+      const val = Number(weights[tier]) || 0;
+      if (slider) slider.value = String(Math.min(100, val));
+      if (num) num.value = String(val);
+    });
+    this._renderAdminRatesPreview(weights, Boolean(overrides));
+    this._renderAdminPityDisplay();
+    this._renderAdminGemsDisplay();
+  }
+
+  _renderAdminRecipesTab() {
+    const forceToggle = this.$('#adminForceRecipe100');
+    if (forceToggle) {
+      forceToggle.checked = this.gachaModel.getForceRecipe100();
+    }
+
+    const recipeContainer = this.$('#adminRecipeList');
+    if (!recipeContainer) return;
+
+    recipeContainer.replaceChildren(...SECRET_RECIPES.map(recipe => {
+      const card = document.createElement('div');
+      card.className = 'admin-recipe-card';
+
+      // Thumbnail
+      const thumb = document.createElement('div');
+      thumb.className = 'admin-recipe-thumb';
+      const initials = this.cardView ? this.cardView.initials(recipe.name || 'M') : '★';
+      if (recipe.customImage && this.cardView._isSafeCustomUrl(recipe.customImage)) {
+        const img = document.createElement('img');
+        img.src = recipe.customImage;
+        img.alt = recipe.name || '';
+        img.referrerPolicy = 'no-referrer';
+        img.onerror = () => {
+          img.remove();
+          thumb.textContent = initials;
+        };
+        thumb.appendChild(img);
+      } else {
+        thumb.textContent = initials;
+      }
+
+      // Details
+      const info = document.createElement('div');
+      info.className = 'admin-recipe-info';
+
+      const top = document.createElement('div');
+      top.className = 'admin-recipe-top';
+      const titleEl = document.createElement('span');
+      titleEl.className = 'admin-recipe-title';
+      titleEl.textContent = `★ ${recipe.name}`;
+
+      const badges = document.createElement('div');
+      badges.className = 'admin-recipe-badges';
+      const rarBadge = document.createElement('span');
+      rarBadge.className = 'admin-rarity-badge admin-rarity-myth';
+      rarBadge.textContent = recipe.rarity || 'MYTHIC';
+      const chanceNum = Number(recipe.dropChance);
+      const chanceLabel = Number.isFinite(chanceNum)
+        ? (chanceNum > 1 ? `${chanceNum}%` : `${Math.round(chanceNum * 1000) / 10}%`)
+        : '100%';
+      const dropBadge = document.createElement('span');
+      dropBadge.className = 'admin-meta-pill';
+      dropBadge.textContent = `Drop: ${chanceLabel}`;
+      badges.append(rarBadge, dropBadge);
+      top.append(titleEl, badges);
+
+      const idEl = document.createElement('div');
+      idEl.className = 'admin-recipe-meta';
+      idEl.textContent = `ID: ${recipe.id} · ${recipe.title || ''}`;
+
+      // Condition pills
+      const condWrap = document.createElement('div');
+      condWrap.className = 'admin-cond-pills';
+      const conds = recipe.conditions || {};
+      const condKeys = ['universe', 'gender', 'ethnicity', 'country', 'skinTone', 'era'];
+      condKeys.forEach(k => {
+        if (conds[k] === undefined || conds[k] === null || conds[k] === '') return;
+        const pill = document.createElement('span');
+        pill.className = 'admin-cond-pill';
+        const val = typeof conds[k] === 'object' ? JSON.stringify(conds[k]) : String(conds[k]);
+        pill.textContent = `${k}: ${val}`;
+        condWrap.appendChild(pill);
+      });
+
+      // Audio indicator + Force Test Pull button
+      const foot = document.createElement('div');
+      foot.className = 'admin-recipe-foot';
+
+      const audioPill = document.createElement('span');
+      if (recipe.customAudio) {
+        audioPill.className = 'admin-audio-pill';
+        const fileName = String(recipe.customAudio).split('/').pop() || recipe.customAudio;
+        audioPill.textContent = `🔊 Audio: ${fileName}`;
+        audioPill.title = recipe.customAudio;
+      } else {
+        audioPill.className = 'admin-audio-pill is-none';
+        audioPill.textContent = '🔇 No customAudio';
+      }
+
+      const btnTest = document.createElement('button');
+      btnTest.type = 'button';
+      btnTest.className = 'btn admin-force-pull-btn';
+      btnTest.textContent = '⚡ Force Test Pull';
+      btnTest.onclick = () => this.forceTestRecipe(recipe);
+
+      foot.append(audioPill, btnTest);
+      info.append(top, idEl, condWrap, foot);
+      card.append(thumb, info);
+      return card;
+    }));
+  }
+
   openAdminPool() {
+    if (!this.userProfileModel.isAdmin) {
+      this.cardView.toast('Admin mode required.');
+      return;
+    }
     const adminDlg = this.$('#adminPoolDlg');
-    const adminStats = this.$('#adminPoolStats');
-    const adminList = this.$('#adminPoolList');
-    const adminRecipes = this.$('#adminRecipeList');
     if (!adminDlg) return;
 
-    const cards = this.gachaController && this.gachaController.lastPool ? this.gachaController.lastPool : this.wikipediaModel.offlinePool(500, 2026);
-    if (adminStats) {
-      adminStats.textContent = `Character Pool Count: ${cards.length} entities | Active Universe: ${this.userProfileModel.fields.universe || 'historical'} | Recipes: ${SECRET_RECIPES.length}`;
-    }
+    this._bindAdminPanelControls();
+    this._renderAdminPoolTab();
+    this._renderAdminRatesTab();
+    this._renderAdminRecipesTab();
+    this._switchAdminTab(this._adminActiveTab);
 
-    // Render Recipes / Limit Cards tester section
-    let recipeContainer = adminRecipes;
-    if (!recipeContainer) {
-      const body = this.$('#adminPoolBody');
-      if (body && adminList) {
-        const heading = document.createElement('h3');
-        heading.className = 'admin-section-title';
-        heading.textContent = '★ Recipes / Limit Cards';
-        recipeContainer = document.createElement('div');
-        recipeContainer.id = 'adminRecipeList';
-        recipeContainer.className = 'admin-recipe-list';
-        body.insertBefore(heading, adminList);
-        body.insertBefore(recipeContainer, adminList);
-        const poolHeading = document.createElement('h3');
-        poolHeading.className = 'admin-section-title';
-        poolHeading.textContent = 'Character Pool';
-        body.insertBefore(poolHeading, adminList);
-      }
-    }
-
-    if (recipeContainer) {
-      recipeContainer.replaceChildren(...SECRET_RECIPES.map(recipe => {
-        const item = document.createElement('div');
-        item.className = 'dossier-item admin-recipe-card';
-
-        const titleEl = document.createElement('strong');
-        titleEl.textContent = `★ ${recipe.name} (${recipe.rarity || 'MYTHIC'})`;
-
-        const idEl = document.createElement('div');
-        idEl.className = 'admin-recipe-meta';
-        const chanceNum = Number(recipe.dropChance);
-        const chanceLabel = Number.isFinite(chanceNum)
-          ? (chanceNum > 1 ? `${chanceNum}%` : `${Math.round(chanceNum * 1000) / 10}%`)
-          : '100%';
-        idEl.textContent = `ID: ${recipe.id} · Drop: ${chanceLabel}`;
-
-        const condEl = document.createElement('div');
-        condEl.className = 'admin-recipe-conds';
-        condEl.textContent = `Conditions: ${JSON.stringify(recipe.conditions || {})}`;
-
-        const gamesEl = document.createElement('div');
-        gamesEl.className = 'admin-recipe-meta';
-        gamesEl.textContent = `Mini-Games: ${Array.isArray(recipe.miniGames) && recipe.miniGames.length ? recipe.miniGames.join(' → ') : 'default'}`;
-
-        const btnTest = document.createElement('button');
-        btnTest.type = 'button';
-        btnTest.className = 'btn admin-force-pull-btn';
-        btnTest.textContent = '⚡ Force Test Pull';
-        btnTest.onclick = () => this.forceTestRecipe(recipe);
-
-        item.append(titleEl, idEl, condEl, gamesEl, btnTest);
-        return item;
-      }));
-    }
-
-    if (adminList) {
-      adminList.replaceChildren(...cards.map(c => {
-        const item = document.createElement('div');
-        item.className = 'dossier-item';
-        item.style.padding = '8px';
-        item.style.fontSize = '0.8rem';
-        item.innerHTML = `<strong>${c.name}</strong><br><small>${c.birth || 'N/A'} - ${c.death || 'present'} | ${c.targetRole || c.desc}</small>`;
-        return item;
-      }));
-    }
+    adminDlg.hidden = false;
     if (!adminDlg.open) adminDlg.showModal();
   }
 
   forceTestRecipe(recipe) {
-    if (!recipe || !this.gachaModel) return;
+    if (!recipe || !this.gachaModel || !this.userProfileModel.isAdmin) return;
     const adminDlg = this.$('#adminPoolDlg');
     if (adminDlg && adminDlg.open) {
       try { adminDlg.close(); } catch (_) { adminDlg.removeAttribute('open'); }
@@ -469,10 +900,17 @@ export class AppController {
 
     this.storyController.hideStory();
     this.storyController.setCurrentCard(secretCard, inp);
-    this.cardView.showResultCard(secretCard, this.userProfileModel);
+
+    // Invoke showResultCard synchronously inside the Force Test Pull click gesture
+    // with explicit autoPlayAudio: true so customAudio starts immediately.
+    this.cardView.showResultCard(secretCard, this.userProfileModel, {
+      autoPlayAudio: true,
+      animateReveal: true
+    });
 
     this.audioView.init();
     this.audioView.win('myth');
+    this.rouletteView.triggerScreenEffects('myth');
     this.cardView.confetti(260, ['#ff007f', '#ffd700', '#00f3ff', '#ffffff']);
     this.cardView.toast(`🛠️ Force Test Pull: ${secretCard.name} (${secretCard.rarity})`);
   }
@@ -524,7 +962,7 @@ export class AppController {
         L,
         this.userProfileModel
       );
-      this.cardView.showResultCard(this.gachaController.currentCard, this.userProfileModel);
+      this.cardView.showResultCard(this.gachaController.currentCard, this.userProfileModel, { autoPlayAudio: false });
     }
 
     if (this.storyController.currentStory) {
@@ -717,15 +1155,19 @@ export class AppController {
   }
 
   updateAdminBadge() {
-    if (!this.userProfileModel.isAdmin) return;
-    const hdr = this.$('#hdrProfileName');
-    if (hdr && !hdr.textContent.includes('DEV ADMIN MODE')) {
-      hdr.textContent = '🛠️ DEV ADMIN MODE UNLOCKED';
-      hdr.style.color = 'var(--c-yellow)';
-    }
-    // Ensure the "Soi Pool Gacha" button is visible
+    const isAdmin = Boolean(this.userProfileModel && this.userProfileModel.isAdmin);
     const btn = this.$('#btnAdminPool');
-    if (btn) btn.hidden = false;
+    if (btn) btn.hidden = !isAdmin;
+    const btnProfile = this.$('#btnProfile');
+    if (btnProfile) {
+      btnProfile.classList.toggle('is-admin-active', isAdmin);
+      btnProfile.title = isAdmin ? 'Profile (DEV Admin Mode Active)' : this.userProfileModel.t('profileTip');
+    }
+    const hdr = this.$('#hdrProfileName');
+    if (hdr && hdr.textContent.includes('DEV ADMIN MODE')) {
+      hdr.textContent = this.userProfileModel.fields.uName || 'Profile';
+      hdr.style.color = '';
+    }
   }
 }
 

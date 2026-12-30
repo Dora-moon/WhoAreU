@@ -55,9 +55,14 @@ export class CardView {
     // Image cache for Canvas
     this.imgCache = new Map();
 
-    // Active custom audio element for Mythic / Limit cards
+    // Active custom audio element for Mythic / Limit cards (reusable & gesture-unlocked)
+    this._audioEl = null;
     this._activeCustomAudio = null;
+    this._activeCustomAudioSrc = null;
     this._audioToggleBtn = null;
+    this._audioIsVi = false;
+    this._audioPriming = false;
+    this._audioUnlocked = false;
 
     // Confetti state
     this.cf = {
@@ -103,70 +108,228 @@ export class CardView {
       .toUpperCase();
   }
 
-  _stopCustomAudio() {
-    if (this._activeCustomAudio) {
-      try {
-        this._activeCustomAudio.pause();
-        this._activeCustomAudio.currentTime = 0;
-      } catch (_) {}
-      this._activeCustomAudio = null;
+  _isSafeCustomUrl(url) {
+    if (!url) return false;
+    const s = String(url).trim();
+    if (!s || /^javascript:|^data:text|^vbscript:/i.test(s)) return false;
+    if (s.startsWith('//')) return false;
+    return /^(\.\/|\.\.\/|\/|https?:\/\/)/i.test(s);
+  }
+
+  _isSafeCustomImgUrl(url) {
+    return this._isSafeCustomUrl(url);
+  }
+
+  _ensureAudioElement() {
+    if (typeof Audio === 'undefined') return null;
+    if (this._audioEl) return this._audioEl;
+
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.loop = false;
+    audio.volume = 0.7;
+
+    audio.addEventListener('error', () => {
+      if (this._audioPriming || !this._activeCustomAudioSrc) return;
+      console.error('[MythicAudio] Load error (404 / wrong path?):', this._activeCustomAudioSrc, audio.error);
+      this._syncAudioButton();
+    });
+
+    audio.addEventListener('play', () => {
+      if (this._audioPriming) return;
+      this._syncAudioButton();
+    });
+
+    audio.addEventListener('playing', () => {
+      if (this._audioPriming) return;
+      this._syncAudioButton();
+    });
+
+    audio.addEventListener('pause', () => {
+      if (this._audioPriming) return;
+      this._syncAudioButton();
+    });
+
+    audio.addEventListener('ended', () => {
+      if (this._audioPriming) return;
+      this._syncAudioButton();
+    });
+
+    this._audioEl = audio;
+    return audio;
+  }
+
+  primeCustomAudio() {
+    const audio = this._ensureAudioElement();
+    if (!audio || this._audioUnlocked) return;
+
+    // Tiny silent WAV data URI to satisfy Chrome/Edge autoplay unlock inside user gesture
+    const silentWav = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+    try {
+      this._audioPriming = true;
+      audio.volume = 0;
+      audio.src = silentWav;
+      const p = audio.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          this._audioUnlocked = true;
+          if (!this._activeCustomAudioSrc) {
+            audio.pause();
+            audio.currentTime = 0;
+            audio.volume = 0.7;
+          }
+          this._audioPriming = false;
+        }).catch(() => {
+          this._audioPriming = false;
+          audio.volume = 0.7;
+        });
+      } else {
+        this._audioUnlocked = true;
+        this._audioPriming = false;
+        audio.volume = 0.7;
+      }
+    } catch (_) {
+      this._audioPriming = false;
+      try { audio.volume = 0.7; } catch (__) {}
     }
+  }
+
+  _stopCustomAudio() {
+    if (this._activeCustomAudio || this._audioEl) {
+      const target = this._activeCustomAudio || this._audioEl;
+      try {
+        target.pause();
+        target.currentTime = 0;
+      } catch (_) {}
+    }
+    this._activeCustomAudio = null;
+    this._activeCustomAudioSrc = null;
     if (this._audioToggleBtn) {
       this._audioToggleBtn.remove();
       this._audioToggleBtn = null;
     }
   }
 
-  _isSafeCustomImgUrl(url) {
-    if (!url) return false;
-    const s = String(url).trim();
-    return /^(\.\/|\/assets\/|https:\/\/|http:\/\/)/i.test(s);
+  _syncAudioButton() {
+    const btn = this._audioToggleBtn;
+    const audio = this._activeCustomAudio;
+    if (!btn || !audio) return;
+    const isVi = this._audioIsVi;
+
+    if (audio.ended) {
+      btn.textContent = isVi ? '🔊 Phát lại' : '🔊 Replay Audio';
+      btn.setAttribute('aria-pressed', 'false');
+    } else if (audio.paused) {
+      btn.textContent = isVi ? '🔊 Phát nhạc' : '🔊 Play Audio';
+      btn.setAttribute('aria-pressed', 'false');
+    } else {
+      btn.textContent = isVi ? '🔇 Tắt nhạc' : '🔇 Mute / Pause';
+      btn.setAttribute('aria-pressed', 'true');
+    }
+  }
+
+  _mountAudioToggleButton(isVi = false, fallbackSrc = null) {
+    if (this._audioToggleBtn) {
+      this._audioToggleBtn.remove();
+      this._audioToggleBtn = null;
+    }
+    const acts = this.btnWeave ? this.btnWeave.parentElement : null;
+    if (!acts) return;
+    if (!this._activeCustomAudio && !fallbackSrc) return;
+
+    this._audioIsVi = isVi;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn ghost custom-audio-toggle';
+    btn.style.marginLeft = '8px';
+    btn.onclick = () => {
+      // Lazy-load on explicit user click when autoPlayAudio was false
+      if ((!this._activeCustomAudio || this._activeCustomAudioSrc !== fallbackSrc) && fallbackSrc && !this._activeCustomAudio) {
+        this.playCustomAudio(fallbackSrc, this._audioIsVi);
+        return;
+      }
+      const audio = this._activeCustomAudio;
+      const src = this._activeCustomAudioSrc || fallbackSrc;
+      if (!audio || !src) return;
+      if (audio.paused || audio.ended) {
+        if (audio.ended) {
+          try { audio.currentTime = 0; } catch (_) {}
+        }
+        console.log('[MythicAudio] Loading:', src);
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise
+            .then(() => {
+              this._audioUnlocked = true;
+              console.log('[MythicAudio] Playing:', src);
+              this._syncAudioButton();
+            })
+            .catch(err => {
+              console.warn('[MythicAudio] play() blocked/failed:', src, err);
+              this._syncAudioButton();
+            });
+        }
+      } else {
+        audio.pause();
+      }
+      this._syncAudioButton();
+    };
+
+    acts.appendChild(btn);
+    this._audioToggleBtn = btn;
+    if (this._activeCustomAudio) {
+      this._syncAudioButton();
+    } else {
+      btn.textContent = isVi ? '🔊 Phát nhạc' : '🔊 Play Audio';
+      btn.setAttribute('aria-pressed', 'false');
+    }
+  }
+
+  playCustomAudio(audioUrl, isVi = false) {
+    this._stopCustomAudio();
+    if (!audioUrl || typeof Audio === 'undefined') return;
+    if (!this._isSafeCustomUrl(audioUrl)) {
+      console.warn('[MythicAudio] Invalid or blocked audio path:', audioUrl);
+      return;
+    }
+
+    const audio = this._ensureAudioElement();
+    if (!audio) return;
+
+    try {
+      this._audioPriming = false;
+      this._audioIsVi = isVi;
+      this._activeCustomAudio = audio;
+      this._activeCustomAudioSrc = audioUrl;
+      audio.loop = false;
+      audio.volume = 0.7;
+      audio.src = audioUrl;
+      audio.load();
+
+      this._mountAudioToggleButton(isVi);
+
+      console.log('[MythicAudio] Loading:', audioUrl);
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            this._audioUnlocked = true;
+            console.log('[MythicAudio] Playing:', audioUrl);
+            this._syncAudioButton();
+          })
+          .catch(err => {
+            console.warn('[MythicAudio] play() blocked/failed:', audioUrl, err);
+            this._syncAudioButton();
+          });
+      }
+    } catch (err) {
+      console.warn('[MythicAudio] play() blocked/failed:', audioUrl, err);
+      this._syncAudioButton();
+    }
   }
 
   _playCustomAudio(audioUrl, isVi = false) {
-    this._stopCustomAudio();
-    if (!audioUrl || typeof Audio === 'undefined') return;
-    if (!this._isSafeCustomImgUrl(audioUrl)) return;
-
-    try {
-      const audio = new Audio(audioUrl);
-      audio.loop = false;
-      audio.volume = 0.7;
-      this._activeCustomAudio = audio;
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn ghost custom-audio-toggle';
-      btn.style.marginLeft = '8px';
-      btn.textContent = isVi ? '🔇 Tắt nhạc' : '🔇 Stop Audio';
-      btn.onclick = () => {
-        if (!this._activeCustomAudio) return;
-        if (this._activeCustomAudio.paused) {
-          this._activeCustomAudio.play().catch(() => {});
-          btn.textContent = isVi ? '🔇 Tắt nhạc' : '🔇 Stop Audio';
-        } else {
-          this._activeCustomAudio.pause();
-          btn.textContent = isVi ? '🔊 Phát nhạc' : '🔊 Play Audio';
-        }
-      };
-
-      audio.addEventListener('ended', () => {
-        btn.textContent = isVi ? '🔊 Phát lại' : '🔊 Replay Audio';
-      });
-
-      const acts = this.btnWeave ? this.btnWeave.parentElement : null;
-      if (acts) {
-        acts.appendChild(btn);
-        this._audioToggleBtn = btn;
-      }
-
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
-          btn.textContent = isVi ? '🔊 Phát nhạc' : '🔊 Play Audio';
-        });
-      }
-    } catch (_) {}
+    return this.playCustomAudio(audioUrl, isVi);
   }
 
   getCardBackground(card) {
@@ -178,9 +341,22 @@ export class CardView {
       : grad;
   }
 
-  showResultCard(card, profileModel) {
+  showResultCard(card, profileModel, options = {}) {
     if (!card) return;
-    this._stopCustomAudio();
+    // Lock Mythic customAudio strictly to explicit win reveals (autoPlayAudio: true).
+    // All i18n, theme, or UI re-renders default to autoPlayAudio: false.
+    const autoPlayAudio = Boolean(options && options.autoPlayAudio === true);
+    const keepActiveAudio = Boolean(
+      card.customAudio &&
+      this._activeCustomAudio &&
+      this._activeCustomAudioSrc === card.customAudio &&
+      !this._activeCustomAudio.ended
+    );
+    if (!keepActiveAudio && autoPlayAudio) {
+      this._stopCustomAudio();
+    } else if (!keepActiveAudio && !card.customAudio) {
+      this._stopCustomAudio();
+    }
 
     const t = k => profileModel.t(k);
     const L = profileModel.lang;
@@ -199,6 +375,11 @@ export class CardView {
       : (rawTierLabel && rawTierLabel !== 'r_' + tierClass ? rawTierLabel : tierClass.toUpperCase());
 
     this.rcard.className = `rcard gacha-card dossier-card t-${tierClass}` + (isLimit ? ' is-limit-card' : '');
+    // Trigger tier-scaled reveal animation cleanly when revealing a card
+    if (options && (options.animateReveal || options.autoPlayAudio)) {
+      void this.rcard.offsetWidth;
+      this.rcard.classList.add(`reveal-${tierClass}`);
+    }
     this.rBan.replaceChildren();
     if (isLimit) {
       const badge = document.createElement('span');
@@ -223,7 +404,7 @@ export class CardView {
     this.rDesc.textContent = card.customIntro || card.desc || '';
 
     // Build or obtain structured Wikipedia Dossier
-    const dossier = card.dossier || (window.__APP__ && window.__APP__.wikipediaModel
+    const dossier = card.dossier || (typeof window !== 'undefined' && window.__APP__ && window.__APP__.wikipediaModel
       ? window.__APP__.wikipediaModel.buildDossier(card, L, profileModel)
       : {
           fullName: card.title || card.name,
@@ -290,7 +471,14 @@ export class CardView {
       : (card.source === 'wiki' ? t('srcWiki') : t('srcOff'));
 
     if (card.customAudio) {
-      this._playCustomAudio(card.customAudio, isVi);
+      if (keepActiveAudio) {
+        this._mountAudioToggleButton(isVi, card.customAudio);
+      } else if (autoPlayAudio) {
+        this.playCustomAudio(card.customAudio, isVi);
+      } else {
+        // Non-reveal re-render (e.g. EN/VI switch): never autoplay, only show Play toggle
+        this._mountAudioToggleButton(isVi, card.customAudio);
+      }
     }
 
     this.resultSection.hidden = false;

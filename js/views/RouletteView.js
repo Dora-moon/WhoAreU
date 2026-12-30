@@ -364,9 +364,73 @@ export class RouletteView {
   }
 
   triggerScreenEffects(tier) {
-    if (tier === 'rare') {
+    const t = String(tier || 'common').toLowerCase();
+    const isMyth = t === 'myth' || t === 'mythic' || t === 'limit';
+    const normTier = isMyth ? 'myth' : (t === 'rare' ? 'rare' : (t === 'mid' ? 'mid' : 'common'));
+
+    // Clear previous animation classes
+    document.body.classList.remove('flash', 'shake', 'shake-heavy', 'fx-common', 'fx-mid', 'fx-rare', 'fx-myth');
+    void document.body.offsetWidth;
+    document.body.classList.add(`fx-${normTier}`);
+
+    if (this.wheelVp) {
+      this.wheelVp.classList.remove('burst-common', 'burst-mid', 'burst-rare', 'burst-myth');
+      void this.wheelVp.offsetWidth;
+      this.wheelVp.classList.add(`burst-${normTier}`);
+      setTimeout(() => this.wheelVp.classList.remove(`burst-${normTier}`), isMyth ? 1800 : 1000);
+    }
+
+    // Lazily create full-screen non-blocking burst overlay for mid/rare/myth
+    if (normTier !== 'common' && typeof document !== 'undefined') {
+      let overlay = document.getElementById('rarityBurstOverlay');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'rarityBurstOverlay';
+        overlay.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(overlay);
+      }
+      overlay.className = '';
+      overlay.replaceChildren();
+
+      const ring = document.createElement('div');
+      ring.className = `burst-ring burst-ring-${normTier}`;
+      overlay.appendChild(ring);
+
+      if (isMyth) {
+        const beam = document.createElement('div');
+        beam.className = 'burst-beam-myth';
+        const aura = document.createElement('div');
+        aura.className = 'burst-aura-myth';
+        overlay.append(aura, beam);
+      } else if (normTier === 'rare') {
+        const flashEl = document.createElement('div');
+        flashEl.className = 'burst-flash-rare';
+        overlay.appendChild(flashEl);
+      } else if (normTier === 'mid') {
+        const pulse = document.createElement('div');
+        pulse.className = 'burst-pulse-mid';
+        overlay.appendChild(pulse);
+      }
+
+      void overlay.offsetWidth;
+      overlay.className = `is-active is-${normTier}`;
+      clearTimeout(this._burstTimer);
+      this._burstTimer = setTimeout(() => {
+        overlay.className = '';
+        overlay.replaceChildren();
+      }, isMyth ? 1800 : 1100);
+    }
+
+    if (isMyth) {
+      document.body.classList.add('flash', 'shake', 'shake-heavy');
+      setTimeout(() => document.body.classList.remove('flash', 'shake', 'shake-heavy', 'fx-myth'), 1600);
+    } else if (normTier === 'rare') {
       document.body.classList.add('flash', 'shake');
-      setTimeout(() => document.body.classList.remove('flash', 'shake'), 950);
+      setTimeout(() => document.body.classList.remove('flash', 'shake', 'fx-rare'), 1000);
+    } else if (normTier === 'mid') {
+      setTimeout(() => document.body.classList.remove('fx-mid'), 850);
+    } else {
+      setTimeout(() => document.body.classList.remove('fx-common'), 500);
     }
   }
 }

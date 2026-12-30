@@ -16,6 +16,63 @@ import { HOBBY_SEMANTIC_MAP, hobbyKeywordsFor } from './UserProfileModel.js';
 export const HOBBY_SEMANTIC_MAP_EXPORT = HOBBY_SEMANTIC_MAP;
 
 /**
+ * Compute normalized fameScore (0..100) from available character metadata:
+ * Wikipedia langlinks count, extract/summary length, portrait presence,
+ * Jikan popularity/favorites rank, and iconic historical/limit status.
+ */
+export function computeFameScore(candidate = {}) {
+  if (!candidate || typeof candidate !== 'object') return 25;
+  if (candidate.isSecretRecipe || candidate.isLimitCard) return 100;
+
+  let score = 18;
+
+  // 1. Portrait presence (+18)
+  if (candidate.customImage || candidate.img) score += 18;
+
+  // 2. Wikipedia langlinks count (up to +32)
+  const ll = Number(candidate.langlinksCount ?? candidate.langlinks_count ?? 0);
+  if (Number.isFinite(ll) && ll > 0) {
+    score += Math.min(32, Math.round(Math.log2(ll + 1) * 5.8));
+  }
+
+  // 3. Extract / summary richness (up to +18)
+  const summary = String(candidate.summaryEn || candidate.summary || candidate.desc || '');
+  if (summary.length >= 400) score += 18;
+  else if (summary.length >= 220) score += 12;
+  else if (summary.length >= 100) score += 6;
+
+  // 4. Jikan / MyAnimeList popularity rank or favorites (up to +20)
+  const fav = Number(candidate.favorites ?? candidate.jikanFavorites ?? 0);
+  const rank = Number(candidate.jikanRank ?? candidate.popularityRank ?? 0);
+  if (Number.isFinite(fav) && fav > 0) {
+    score += Math.min(20, Math.round(Math.log10(fav + 1) * 4.5));
+  } else if (Number.isFinite(rank) && rank > 0) {
+    score += Math.max(2, Math.min(20, Math.round(22 - rank / 100)));
+  }
+
+  // 5. Iconic curated offline pool bonus (+14)
+  if (candidate.source === 'offline') score += 14;
+
+  // 6. Notable historical keywords boost (up to +6)
+  const text = `${candidate.targetRole || ''} ${candidate.desc || ''}`.toLowerCase();
+  if (/nobel|emperor|queen|king|president|founder|inventor|genius|legend|god|hoàng đế|vua|nữ hoàng|nhà bác học|huyền thoại/.test(text)) {
+    score += 6;
+  }
+
+  return Math.max(0, Math.min(100, Math.round(score)));
+}
+
+/**
+ * Combine filter matchScore (0..100) and character fameScore (0..100)
+ * so truly famous, high-match characters rank higher in rarity & sampling.
+ */
+export function combineMatchAndFame(matchScore, fameScore) {
+  const m = Math.max(0, Math.min(100, Number(matchScore) || 0));
+  const f = Math.max(0, Math.min(100, Number(fameScore) || 0));
+  return Math.round(m * 0.72 + f * 0.28);
+}
+
+/**
  * Evaluates a candidate against user inputs using the 3-stage engine.
  *
  * @param {Object} candidate - Parsed candidate card with metadata (countryId, gender, ethnicity, religion, birth, death, text, summary, etc.)
@@ -209,16 +266,22 @@ export function evaluateCandidateMatch(candidate, userInputs) {
     };
   }
 
-  // Map score to rarity tier
+  // Map combined (matchScore + fameScore) to rarity tier.
+  // Tighter thresholds keep Rare scarce and meaningfully tied to fame + fit.
+  const fameScore = computeFameScore(candidate);
+  const combinedScore = combineMatchAndFame(finalScore, fameScore);
   let rarity;
-  if (finalScore >= 85) rarity = 'rare';
-  else if (finalScore >= 65) rarity = 'mid';
+  if (candidate.isSecretRecipe || candidate.isLimitCard) rarity = 'myth';
+  else if (combinedScore >= 86 && fameScore >= 50) rarity = 'rare';
+  else if (combinedScore >= 64) rarity = 'mid';
   else if (finalScore >= 45) rarity = 'common';
   else rarity = null;
 
   return {
     pass: true,
     score: finalScore,
+    fameScore,
+    combinedScore,
     tier: rarity,
     matchedCriteria: scores,
     hobbyMatch: scores.hobby,
@@ -337,6 +400,8 @@ export function scoreCandidatesBatch(candidates, userInputs) {
       ...c,
       _eval: evalResult,
       score: evalResult.score,
+      fameScore: evalResult.fameScore ?? computeFameScore(c),
+      combinedScore: evalResult.combinedScore ?? evalResult.score,
       tier: evalResult.tier,
       matchedCriteria: evalResult.matchedCriteria,
       hobbyMatch: evalResult.hobbyMatch

@@ -1,7 +1,7 @@
 # PROJECT_STATE.md — WhoAreU (Live Wikipedia Gacha)
 
 Persistent AI handoff file. Update at the end of **every** task: list modified file paths and current status.
-Last updated: 2026-12-30 (Anti-Repetition, Rotating Multi-Source Crawler, Smart Relaxation & Custom Limit/Mythic Recipe System)
+Last updated: 2026-12-30 (Instant Mythic Audio Playback + Diagnostics & Redesigned Tabbed Admin Control Panel)
 
 ---
 
@@ -577,6 +577,86 @@ In production, `POST /api/save-card` from `InventoryModel.js` was returning HTTP
 - `index.html`
 - `css/components.css`
 - `verify_all_fixes.mjs` (NEW)
+
+---
+
+## Instant Mythic Audio Playback + Redesigned Tabbed Admin Control Panel (2026-12-30)
+
+**Task 1 — Instant Mythic Audio Playback + Diagnostic Logging:**
+- **`js/views/CardView.js`**:
+  - Fixed `_isSafeCustomUrl()` (and aliased `_isSafeCustomImgUrl()`) so local paths like `/js/data/assets/mythic/bk.mp3` and `/js/data/assets/mythic/bk.png` are accepted (previously rejected paths not starting with `/assets/` or `./`, silently preventing playback). Blocks `javascript:`, `data:text`, `vbscript:`, and protocol-relative `//`.
+  - Replaced per-call `new Audio()` creation with a single reusable `<audio>` element (`_ensureAudioElement()`) so tracks never overlap and gesture unlock carries from spin click to win reveal.
+  - Added `primeCustomAudio()` using a tiny silent WAV data URI to unlock autoplay synchronously inside the click gesture (`SPIN 1X` / `SPIN 10X`).
+  - Added `playCustomAudio(audioUrl, isVi)` (with `_playCustomAudio` alias) and removed silent `.catch(() => {})`, adding clear console diagnostics:
+    - `[MythicAudio] Loading: <src>` before `play()`
+    - `[MythicAudio] Playing: <src>` on success
+    - `console.warn('[MythicAudio] play() blocked/failed:', src, err)` inside `.catch(...)`
+    - `console.error('[MythicAudio] Load error (404 / wrong path?):', src, audio.error)` on `error` event
+  - Synced the card's Play/Mute toggle button via `play`/`playing`/`pause`/`ended` events so clicking explicitly calls `audio.play()` (with diagnostics) or `audio.pause()`.
+  - `showResultCard()` preserves already-playing audio for the same winning track when mounted right after roulette reveal instead of restarting it.
+- **`js/controllers/GachaController.js`**:
+  - Calls `this.cardView.hideResultCard()` and `this.cardView.primeCustomAudio()` synchronously at the start of `handlePull()` / `handleMultiPull()` inside the button click gesture.
+  - Immediately calls `this.cardView.playCustomAudio(winner.customAudio, isVi)` right after `this.rouletteView.highlightWinner(WIN_INDEX)` when a winning Limit/Mythic card lands.
+
+**Task 2 — Redesigned Admin Control Panel (`#adminPoolDlg`):**
+- **`index.html` & `css/components.css`**:
+  - Upgraded `#adminPoolDlg` into a modern dark navy/gold/pink tabbed panel (`max-width: 780px`, sticky header & tab bar, smooth scrollable body, responsive grid layouts).
+  - **Tab 1 — Pool Inspector:** Live search input, filter chips (`All` / `Historical` / `Fictional` / `Has Image`), summary stats (Total Cards, Unseen in Pool, DB Known Keys, Active Universe), and card rows with thumbnail/monogram, name, universe, country, lifespan, match score %, and rarity badge.
+  - **Tab 2 — Drop Rates & Gacha Tuning:** Rarity weight sliders + number inputs (`Common`, `Mid`, `Rare`, `Mythic`), live stacked bar & normalized `%` preview, Reset Default Rates button, Pity Counter slider/input (`0–10`) + `Reset (0/10)` / `Trigger Next Pity (10/10)` buttons, and Gem Controls (`+10,000`, `999,999,999`, `Reset Gems (1,600)`) synced to state/Neon DB.
+  - **Tab 3 — Mythic / Limit Recipes:** Styled recipe cards with thumbnail preview, `id`, `name`, `dropChance`, `conditions` pills, `customAudio` indicator pill, prominent **"Force Test Pull"** button, and **"Override Recipe Drop Rate to 100%"** toggle.
+- **`js/models/GachaModel.js`**:
+  - Added `DEFAULT_RARITY_WEIGHTS`, `ADMIN_RATES_KEY` (`wg_admin_rates_v1`), `ADMIN_FORCE_RECIPE_KEY` (`wg_admin_force_recipe_100_v1`), `isAdminUnlocked()`, `getAdminRateOverrides()`, `setAdminRateOverrides()`, `resetAdminRateOverrides()`, `getEffectiveWeights()`, `getNormalizedRates()`, `getForceRecipe100()`, and `setForceRecipe100()`.
+  - Wired `pickTier()` to use `getEffectiveWeights()` and `evaluateSecretRecipes()` to honor the Admin-only 100% override toggle.
+- **`js/controllers/AppController.js`**:
+  - Connected `this.gachaModel.userProfileModel = this.userProfileModel`.
+  - Implemented tab switching, live pool search/filter rendering, live rate/pity/gem controls, Force 100% recipe toggle, and synchronous `forceTestRecipe()` closing `#adminPoolDlg`, rendering the card, and immediately triggering `customAudio` playback.
+  - Fixed `Escape` key handler bug that previously left `hidden = true` on native `<dialog id="adminPoolDlg">` after closing.
+
+**Verification:**
+- `node --check` passed on `js/models/GachaModel.js`, `js/controllers/GachaController.js`, `js/controllers/AppController.js`, `js/views/CardView.js`.
+- Targeted unit tests verified: Admin-gated weight overrides & normalization, reset defaults, `pickTier()` obeying 100% Mythic override, `evaluateSecretRecipes()` bypassing `dropChance` only in Admin Mode, `_isSafeCustomUrl()` allowing `/js/data/assets/mythic/bk.mp3` & `bk.png` while blocking unsafe schemes, single-element audio priming/reuse, `[MythicAudio]` Loading/Playing/warn/error logs, and Play/Pause button sync.
+- `node verify_all_fixes.mjs` → **22 passed, 0 failed (`ALL TESTS PASSED!`)**.
+
+**Modified files:**
+- `index.html`
+- `css/components.css`
+- `js/models/GachaModel.js`
+- `js/controllers/GachaController.js`
+- `js/controllers/AppController.js`
+- `js/views/CardView.js`
+- `PROJECT_STATE.md`
+
+---
+
+## Master Overhaul & Autonomous Verification (2026-12-30)
+
+Verified all 7 overhaul systems and fixed runtime issues uncovered by `verify_overhaul.mjs`:
+
+1. **Randomized AI Story Engine & Smart Mini-Game Matching** (`js/models/StoryModel.js`, `js/controllers/StoryController.js`, `js/views/StoryView.js`):
+   - **Bug fixed:** Added missing `_toneCh1Prefix(tone, L)` helper in `StoryModel` (previously threw `TypeError: this._toneCh1Prefix is not a function` during offline story generation).
+   - Verified `temperature: 1.0`, randomized seed hooks/twists/themes, rarity scaling (`Common`: 1ch/2 choices/0–1 game, `Mid`: 2ch/3 choices/1–2 games, `Rare`: 3ch/4 choices/2–3 games, `Mythic`: 4ch/4 choices/3–4 games), and smart `gameId` matching across both offline and LLM schemas.
+2. **All 6 Mini-Games** (`js/views/MiniGameView.js`):
+   - Verified `devicePixelRatio` scaling, comic/cartoon visuals, particle/popup feedback, input handling, win/lose conditions, and leak-free `destroy()` cleanup across `dino_runner`, `green_zone_timing`, `puzzle_unlock`, `rhythm_catcher`, `mash_clash`, and `lockpick_dial`.
+3. **Rarity-Based Burst Effects** (`js/views/RouletteView.js`, `js/views/CardView.js`, `css/components.css`):
+   - Verified `#rarityBurstOverlay`, tier-scaled shockwave rings, flash/pulse/aura/beam animations, heavy shake for Mythic, and card reveal animations (`reveal-common/mid/rare/myth`).
+4. **Tighter Drop Rates (~5% Rare) & Fame Factor** (`js/models/GachaModel.js`, `js/models/ScoringEngine.js`, `js/models/WikipediaModel.js`):
+   - Verified `DEFAULT_RARITY_WEIGHTS` (`myth: 0.8`, `rare: 5.0`, `mid: 20.2`, `common: 74.0`), 1,000-roll distribution (`myth: 0.4%`, `rare: 5.4%`, `mid: 18.3%`, `common: 75.9%`), non-flooded 10X pulls, and `computeFameScore` + `combineMatchAndFame` boosting iconic characters over obscure stubs.
+5. **Custom User ID System** (`js/models/UserProfileModel.js`, `js/views/ProfileView.js`, `index.html`, `api/sync-state.js`, `api/_db.js`):
+   - Verified `sanitizeUserId`, `switchUserId`, and strict per-`userId` isolation in `GET/POST /api/sync-state`.
+6. **Compact External Admin Layout** (`index.html`, `css/components.css`, `js/controllers/AppController.js`):
+   - Verified `#btnAdminPool` is rendered as a compact `.ib.ib-admin` button inside the Top Header Bar `.tools` group.
+7. **Lock Mythic `customAudio` to Win Reveal Only** (`js/views/CardView.js`, `js/controllers/GachaController.js`, `js/controllers/AppController.js`):
+   - **Bug fixed:** Guarded `window.__APP__` access in `CardView.showResultCard()` with `typeof window !== 'undefined'`.
+   - Verified `autoPlayAudio: false` default prevents accidental replay on i18n/theme re-renders, plays only on explicit `autoPlayAudio: true`, and stops cleanly on `hideResultCard()`.
+
+**Verification (`node verify_overhaul.mjs`):**
+- **8 passed, 0 failed** (including `node --check` on all 24 JS files in `api/` and `js/`).
+
+**Modified / created files:**
+- `js/models/StoryModel.js` (added missing `_toneCh1Prefix`)
+- `js/views/CardView.js` (guarded `window.__APP__` check)
+- `verify_overhaul.mjs` (NEW)
+- `PROJECT_STATE.md`
 
 ---
 

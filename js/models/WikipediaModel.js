@@ -6,7 +6,7 @@
  */
 
 import { COUNTRIES, CRX, ERAS, ETHNICITIES, RELIGIONS, UserProfileModel, HOBBY_SEMANTIC_MAP, hobbyKeywordsFor } from './UserProfileModel.js';
-import { evaluateCandidateMatch, filterAndRankCandidates } from './ScoringEngine.js';
+import { evaluateCandidateMatch, filterAndRankCandidates, computeFameScore, combineMatchAndFame } from './ScoringEngine.js';
 import { MultiSourceCrawler, CRAWLER_CURSOR_KEY } from './MultiSourceCrawler.js';
 
 export const NEW_BATCH_TARGET = 12;
@@ -2108,6 +2108,7 @@ export class WikipediaModel {
 
     const img = this.normalizeWikiImg(p.thumbnail && p.thumbnail.source ? p.thumbnail.source : null);
     const ll = p.langlinks && p.langlinks[0] ? p.langlinks[0]['*'] : null;
+    const langlinksCount = Array.isArray(p.langlinks) ? p.langlinks.length : 0;
     const birthYear = life ? life.b : this.extractDebutYear(ex, p.title);
     const era = this.deriveEra(birthYear);
 
@@ -2130,9 +2131,11 @@ export class WikipediaModel {
       gender: this.guessGender(ex, desc),
       source: 'wiki',
       universe: isFictional ? 'fictional' : 'historical',
+      langlinksCount,
       ev: null,
       text: (ex + ' ' + desc).toLowerCase()
     };
+    card.fameScore = computeFameScore(card);
 
     card.targetRole = this.extractTargetRole(card, 'vi');
     card.ethnicity = this.extractEthnicity(card, 'vi');
@@ -2678,7 +2681,8 @@ export class WikipediaModel {
     });
 
     P.trait = clamp(0.15 + hits * 0.35, 0, 1);
-    P.fame = c.img ? 1 : (c.source === 'offline' ? 0.85 : 0.35);
+    const fameScore = computeFameScore(c);
+    P.fame = fameScore / 100;
 
     // Standardized Weight distribution summing to 100
     const WT = { era: 25, ethnicity: 20, religion: 15, country: 15, gender: 10, trait: 5, fame: 10 };
@@ -2688,9 +2692,19 @@ export class WikipediaModel {
     }
 
     const total = Math.min(100, Math.round(tot * universeMultiplier));
-    const tier = total > 85 ? 'rare' : total >= 65 ? 'mid' : 'common';
+    const combinedScore = combineMatchAndFame(total, fameScore);
+    const tier = (c.isSecretRecipe || c.isLimitCard)
+      ? 'myth'
+      : (combinedScore >= 86 && fameScore >= 50)
+        ? 'rare'
+        : combinedScore >= 64
+          ? 'mid'
+          : 'common';
 
-    return { total, parts: P, tier };
+    c.fameScore = fameScore;
+    c.combinedScore = combinedScore;
+
+    return { total, parts: P, tier, fameScore, combinedScore };
   }
 
   cleanFullName(card) {

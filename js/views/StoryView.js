@@ -160,7 +160,7 @@ export class StoryView {
       art.className = `chap-panel chap-panel-${n}`;
       art.id = id;
 
-      const phaseIcons = { 1: '🌟', 2: '💥', 3: '🔮' };
+      const phaseIcons = { 1: '🌟', 2: '💥', 3: '🔮', 4: '👑' };
 
       const head = document.createElement('div');
       head.className = 'chap-panel-head';

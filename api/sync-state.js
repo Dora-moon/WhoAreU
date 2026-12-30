@@ -1,5 +1,12 @@
 import { getUserResources, updateUserResources, getUserCards } from './_db.js';
 
+function sanitizeApiUserId(raw) {
+  if (raw == null) return '';
+  const cleaned = String(raw).trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleaned || cleaned.length < 1 || cleaned.length > 100) return '';
+  return cleaned;
+}
+
 export default async function handler(req, res) {
   // CORS configuration
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -12,9 +19,9 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
-      const userId = req.query.userId || req.query.user_id;
+      const userId = sanitizeApiUserId(req.query.userId || req.query.user_id);
       if (!userId) {
-        return res.status(400).json({ success: false, error: 'Missing userId parameter' });
+        return res.status(400).json({ success: false, error: 'Missing or invalid userId parameter' });
       }
 
       // 1. Get or initialize user_resources (defaults to 1600 gems, 0 pity, 0 spins, 0 exports)
@@ -40,10 +47,16 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      const body = req.body || {};
-      const userId = body.userId || body.user_id;
+      let body = req.body;
+      if (typeof body === 'string') {
+        try { body = body ? JSON.parse(body) : {}; } catch (e) {
+          return res.status(400).json({ success: false, error: 'Invalid JSON body' });
+        }
+      }
+      body = body || {};
+      const userId = sanitizeApiUserId(body.userId || body.user_id);
       if (!userId) {
-        return res.status(400).json({ success: false, error: 'Missing userId in request body' });
+        return res.status(400).json({ success: false, error: 'Missing or invalid userId in request body' });
       }
 
       const user_name = body.user_name;

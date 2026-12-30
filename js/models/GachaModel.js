@@ -6,12 +6,22 @@
 
 import { SECRET_RECIPES } from '../data/SecretRecipes.js';
 
+export const DEFAULT_RARITY_WEIGHTS = Object.freeze({
+  myth: 0.8,   // ~0.8% Mythic
+  rare: 5.0,   // ~5.0% Rare baseline
+  mid: 20.2,   // ~20.2% Mid
+  common: 74.0 // ~74.0% Common
+});
+
 export const RARITY_WEIGHTS = {
-  myth: 1,
-  rare: 4,
-  mid: 16,
-  common: 80
+  myth: 0.8,
+  rare: 5.0,
+  mid: 20.2,
+  common: 74.0
 };
+
+export const ADMIN_RATES_KEY = 'wg_admin_rates_v1';
+export const ADMIN_FORCE_RECIPE_KEY = 'wg_admin_force_recipe_100_v1';
 
 export const TIERS = ['myth', 'rare', 'mid', 'common'];
 export const PITY_MAX = 10;
@@ -23,6 +33,103 @@ export class GachaModel {
     GachaModel.instance = this;
     this.storageKey = 'wg_pity';
     this.pity = this._loadPity();
+    this.userProfileModel = null;
+    this._inMemoryForceRecipe100 = false;
+  }
+
+  isAdminUnlocked() {
+    return Boolean(
+      (typeof window !== 'undefined' && window.__WHOAREU_ADMIN_MODE__) ||
+      (this.userProfileModel && this.userProfileModel.isAdmin)
+    );
+  }
+
+  getAdminRateOverrides() {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem(ADMIN_RATES_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      const sanitized = {};
+      for (const k of TIERS) {
+        const n = Number(parsed[k]);
+        if (!Number.isFinite(n) || n < 0) return null;
+        sanitized[k] = n;
+      }
+      const total = TIERS.reduce((sum, k) => sum + sanitized[k], 0);
+      if (total <= 0) return null;
+      return sanitized;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  setAdminRateOverrides(weights = {}) {
+    const sanitized = {};
+    for (const k of TIERS) {
+      const n = Number(weights[k]);
+      sanitized[k] = Number.isFinite(n) && n >= 0 ? n : DEFAULT_RARITY_WEIGHTS[k];
+    }
+    const total = TIERS.reduce((sum, k) => sum + sanitized[k], 0);
+    if (total <= 0) {
+      return this.resetAdminRateOverrides();
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(ADMIN_RATES_KEY, JSON.stringify(sanitized));
+      }
+    } catch (e) {}
+    return sanitized;
+  }
+
+  resetAdminRateOverrides() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(ADMIN_RATES_KEY);
+      }
+    } catch (e) {}
+    return { ...DEFAULT_RARITY_WEIGHTS };
+  }
+
+  getEffectiveWeights() {
+    if (this.isAdminUnlocked()) {
+      const overrides = this.getAdminRateOverrides();
+      if (overrides) return overrides;
+    }
+    return { ...RARITY_WEIGHTS };
+  }
+
+  getNormalizedRates(weights = null) {
+    const w = weights || this.getEffectiveWeights();
+    const total = TIERS.reduce((sum, k) => sum + Math.max(0, Number(w[k]) || 0), 0);
+    const out = {};
+    for (const k of TIERS) {
+      out[k] = total > 0 ? (Math.max(0, Number(w[k]) || 0) / total) * 100 : 0;
+    }
+    return out;
+  }
+
+  getForceRecipe100() {
+    if (!this.isAdminUnlocked()) return false;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(ADMIN_FORCE_RECIPE_KEY);
+        if (raw !== null) return raw === 'true' || raw === '1';
+      }
+    } catch (e) {}
+    return Boolean(this._inMemoryForceRecipe100);
+  }
+
+  setForceRecipe100(enabled) {
+    const val = Boolean(enabled);
+    this._inMemoryForceRecipe100 = val;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(ADMIN_FORCE_RECIPE_KEY, val ? 'true' : 'false');
+      }
+    } catch (e) {}
+    return val;
   }
 
   _loadPity() {
@@ -222,7 +329,11 @@ export class GachaModel {
       if (!GachaModel.matchesEraCondition(c.era, inputs)) continue;
 
       // Drop-chance probability: 0..1 (values > 1 treated as percentages / 100).
-      if (recipe.dropChance !== undefined && recipe.dropChance !== null) {
+      // In Admin Mode with "Override Recipe Drop Rate to 100%" active, bypass RNG roll.
+      const forceRecipe100 = this.getForceRecipe100();
+      if (forceRecipe100) {
+        console.log(`[SecretRecipe] Admin 100% override active — bypassing dropChance for ${recipe.id}`);
+      } else if (recipe.dropChance !== undefined && recipe.dropChance !== null) {
         let chance = Number(recipe.dropChance);
         if (Number.isFinite(chance)) {
           if (chance > 1) chance = chance / 100;
@@ -287,13 +398,36 @@ export class GachaModel {
     const available = TIERS.filter(k => byTier[k] && byTier[k].length);
     if (!available.length) return 'common';
 
-    const totalWeight = available.reduce((sum, k) => sum + RARITY_WEIGHTS[k], 0);
+    const weights = this.getEffectiveWeights();
+    const totalWeight = available.reduce((sum, k) => sum + Math.max(0, Number(weights[k]) || 0), 0);
+    if (totalWeight <= 0) {
+      return available[Math.floor(Math.random() * available.length)];
+    }
     let r = Math.random() * totalWeight;
     for (const k of available) {
-      r -= RARITY_WEIGHTS[k];
+      r -= Math.max(0, Number(weights[k]) || 0);
       if (r <= 0) return k;
     }
     return available[available.length - 1];
+  }
+
+  // Weight candidate sampling slightly toward higher (matchScore + fameScore)
+  // within a tier so iconic high-match figures feel rarer and more rewarding.
+  pickWeightedCard(arr) {
+    if (!Array.isArray(arr) || !arr.length) return null;
+    if (arr.length === 1) return arr[0];
+    const weightOf = c => {
+      const m = Number(c && c.score) || 50;
+      const f = Number(c && c.fameScore) || (c && c.img ? 50 : 25);
+      return Math.max(1, Math.round(m * 0.6 + f * 0.4));
+    };
+    const total = arr.reduce((sum, c) => sum + weightOf(c), 0);
+    let r = Math.random() * total;
+    for (const c of arr) {
+      r -= weightOf(c);
+      if (r <= 0) return c;
+    }
+    return arr[arr.length - 1];
   }
 
   buildWheel(pool, forceRare = false) {
@@ -309,7 +443,7 @@ export class GachaModel {
       if (!byTier[t].length) byTier[t] = pool;
     });
 
-    const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+    const pick = arr => this.pickWeightedCard(arr);
     const list = [];
     let prev = null;
 
@@ -353,9 +487,12 @@ export class GachaModel {
     // We'll handle fallbacks in pickUnique instead of mutating byTier here
 
     const used = new Set();
-    const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+    const pick = arr => this.pickWeightedCard(arr);
 
     const pickUnique = (tierList) => {
+      if (!Array.isArray(tierList) || tierList.length === 0) {
+        tierList = pool;
+      }
       let attempts = 0;
       while (attempts < tierList.length) {
         const c = pick(tierList);
@@ -366,7 +503,7 @@ export class GachaModel {
         }
         attempts++;
       }
-      // Fallback: if this tier is exhausted, pick from any available card
+      // Fallback: if this tier is exhausted, pick from any unused card in pool
       const allCards = [...pool];
       for (const c of allCards) {
         const k = c.pageid != null ? c.pageid : c.name;
@@ -386,46 +523,42 @@ export class GachaModel {
     const needsGuarantee = this.pity + count >= PITY_MAX;
     let guaranteeUsed = false;
 
-    // Ensure at least one rare/myth card exists for the guarantee.
-    // If the pool has no rare/myth cards, promote the highest-scoring card to rare.
+    // Ensure at least one rare card exists for the pity guarantee.
     if (needsGuarantee && byTier.rare.length === 0 && byTier.myth.length === 0) {
-      const sorted = [...pool].sort((a, b) => (b.score || 0) - (a.score || 0));
+      const sorted = [...pool].sort((a, b) => ((b.combinedScore ?? b.score) || 0) - ((a.combinedScore ?? a.score) || 0));
       if (sorted.length > 0) {
         sorted[0].tier = 'rare';
-        // Rebuild byTier with the promoted card
         byTier.myth = [];
         byTier.rare = [sorted[0]];
-        byTier.mid = [];
-        byTier.common = pool.filter(c => c !== sorted[0]);
+        byTier.mid = pool.filter(c => c !== sorted[0] && c.tier === 'mid');
+        byTier.common = pool.filter(c => c !== sorted[0] && c.tier !== 'mid');
       }
     }
 
-    // BOUNDED LOOP: exactly `count` iterations (10). Never unbounded `while`.
+    // BOUNDED LOOP: exactly `count` iterations.
+    // On X10 pulls, non-guaranteed slots roll strictly at baseline (~5% Rare / ~0.8% Mythic).
     for (let i = 0; i < count; i++) {
       let forceTier = null;
 
-      // When the 10-pull guarantee is needed and not yet satisfied,
-      // force a rare/myth card on this pull.
       if (!guaranteeUsed && needsGuarantee) {
-        if (byTier.myth.length) forceTier = 'myth';
-        else if (byTier.rare.length) forceTier = 'rare';
+        // Pity guarantee favors Rare (92%) with a small chance of Mythic (8%)
+        // so 10X pulls never flood Mythic cards.
+        if (byTier.rare.length && (Math.random() >= 0.08 || !byTier.myth.length)) {
+          forceTier = 'rare';
+        } else if (byTier.myth.length) {
+          forceTier = 'myth';
+        }
         if (forceTier) guaranteeUsed = true;
       }
 
       const winTier = this.pickTier(byTier, forceTier);
-      const card = pickUnique(byTier[winTier]);
+      const card = pickUnique(byTier[winTier] && byTier[winTier].length ? byTier[winTier] : pool);
 
-      // Track pity: guaranteed rare/myth resets pity; other pulls in batch don't change pity
-      // (the 10-pull guarantee is satisfied by the guaranteed pull)
       if (guaranteeUsed && forceTier && (card.tier === 'rare' || card.tier === 'myth')) {
-        // This was the guaranteed pull - recordWinnerTier will reset pity
         this.recordWinnerTier(card.tier);
       } else if (!needsGuarantee) {
-        // No guarantee active, track normally
         this.recordWinnerTier(card.tier);
       }
-      // If needsGuarantee but not the guaranteed pull yet, don't track pity
-      // (it will be tracked when the guaranteed pull happens)
       pulls.push(card);
     }
 

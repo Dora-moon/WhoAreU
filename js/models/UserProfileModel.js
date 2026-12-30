@@ -961,15 +961,76 @@ export class UserProfileModel {
   }
 
   setUserId(id) {
-    if (id && typeof id === 'string' && id.trim()) {
-      this.userId = id.trim();
+    const clean = UserProfileModel.sanitizeUserId(id);
+    if (clean) {
+      this.userId = clean;
       try {
         if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(this.userIdKey, this.userId);
+          localStorage.setItem(this.userIdKey, clean);
         }
       } catch (e) {}
     }
     return this.userId;
+  }
+
+  static sanitizeUserId(raw) {
+    if (raw == null) return null;
+    const cleaned = String(raw).trim();
+    if (!/^[a-zA-Z0-9_-]{3,40}$/.test(cleaned)) return null;
+    return cleaned;
+  }
+
+  async switchUserId(newId, inventoryModel = null, gachaModel = null) {
+    const cleanId = UserProfileModel.sanitizeUserId(newId);
+    if (!cleanId) {
+      return {
+        success: false,
+        error: 'User ID must be 3–40 characters (letters, numbers, "_" or "-").'
+      };
+    }
+
+    // Cancel any debounced save so the previous account cannot overwrite the new ID
+    if (this._syncTimer) {
+      clearTimeout(this._syncTimer);
+      this._syncTimer = null;
+    }
+
+    this.userId = cleanId;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(this.userIdKey, cleanId);
+      }
+    } catch (e) {}
+
+    // Reset account-scoped runtime values cleanly before hydrating remote state
+    this.gems = 1600;
+    this.totalSpins = 0;
+    this.totalExports = 0;
+    this._save(this.gemsKey, this.gems);
+    this._save(this.spinsKey, this.totalSpins);
+    this._save(this.exportsKey, this.totalExports);
+    this._notifyGemsChange();
+
+    const targetGacha = gachaModel || this.gachaModel;
+    if (targetGacha) {
+      if (typeof targetGacha.setPity === 'function') targetGacha.setPity(0);
+      else targetGacha.pity = 0;
+    }
+
+    const targetInv = inventoryModel || this.inventoryModel;
+    if (targetInv && typeof targetInv.clear === 'function') {
+      targetInv.clear();
+    }
+
+    // Immediately pull full state from Neon Postgres for the new userId
+    const hydrated = await this.syncFromRemote(targetInv, targetGacha);
+    return {
+      success: true,
+      userId: cleanId,
+      hydrated,
+      gems: this.gems,
+      userName: this.fields.uName || ''
+    };
   }
 
   save() {
@@ -1096,7 +1157,12 @@ export class UserProfileModel {
       if (data && data.success) {
         let changed = false;
 
-        // 1. Hydrate Gems
+        // 1. Hydrate Gems & Profile Name
+        if (typeof data.user_name === 'string' && data.user_name.trim()) {
+          this.fields.uName = data.user_name.trim();
+          this.save();
+          changed = true;
+        }
         if (data.gems !== undefined && data.gems !== null) {
           const remoteGems = Number(data.gems);
           if (remoteGems !== this.gems) {

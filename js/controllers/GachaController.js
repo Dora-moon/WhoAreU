@@ -128,6 +128,10 @@ export class GachaController {
 
     this.isBusy = true;
     this.audioView.init();
+    this.cardView.hideResultCard();
+    if (this.cardView && typeof this.cardView.primeCustomAudio === 'function') {
+      this.cardView.primeCustomAudio();
+    }
 
     // Deduct gems and increment spin counter
     this.userProfileModel.deductGems(spinCost);
@@ -138,7 +142,6 @@ export class GachaController {
 
     try {
       this.rouletteView.setPulling(true);
-      this.cardView.hideResultCard();
       this.storyController.hideStory();
       this.currentCard = null;
 
@@ -226,6 +229,11 @@ export class GachaController {
       // Mark winner on track
       this.rouletteView.highlightWinner(WIN_INDEX);
 
+      // Immediately play Mythic/Limit customAudio right as the winning frame lands
+      if (winner && winner.customAudio && this.cardView && typeof this.cardView.playCustomAudio === 'function') {
+        this.cardView.playCustomAudio(winner.customAudio, this.userProfileModel.lang === 'vi');
+      }
+
       // Update pity system
       this.gachaModel.recordWinnerTier(winner.tier);
       this.renderInitialPity();
@@ -248,8 +256,11 @@ export class GachaController {
       // Pre-calculate clean Wikipedia dossier
       winner.dossier = this.wikipediaModel.buildDossier(winner, this.userProfileModel.lang, this.userProfileModel);
 
-      // Show result card
-      this.cardView.showResultCard(winner, this.userProfileModel);
+      // Show result card (autoPlayAudio: true ONLY on winning 1X reveal)
+      this.cardView.showResultCard(winner, this.userProfileModel, {
+        autoPlayAudio: Boolean(winner.customAudio),
+        animateReveal: true
+      });
       this.storyController.setCurrentCard(winner, inp);
 
       this.rouletteView.setStatus(t('st_idle'), false);
@@ -273,6 +284,10 @@ export class GachaController {
 
     this.isBusy = true;
     this.audioView.init();
+    this.cardView.hideResultCard();
+    if (this.cardView && typeof this.cardView.primeCustomAudio === 'function') {
+      this.cardView.primeCustomAudio();
+    }
 
     // Deduct gems and increment spin counter
     this.userProfileModel.deductGems(multiCost);
@@ -283,7 +298,6 @@ export class GachaController {
 
     try {
       this.rouletteView.setPulling(true);
-      this.cardView.hideResultCard();
       this.storyController.hideStory();
       this.currentCard = null;
 
@@ -367,11 +381,11 @@ export class GachaController {
         this.currentCard = chosenCard;
         chosenCard.dossier = this.wikipediaModel.buildDossier(chosenCard, this.userProfileModel.lang, this.userProfileModel);
         this.storyController.setCurrentCard(chosenCard, inp);
-        this.cardView.showResultCard(chosenCard, this.userProfileModel);
+        this.cardView.showResultCard(chosenCard, this.userProfileModel, { autoPlayAudio: false, animateReveal: true });
       });
 
-      // Also display the best card
-      this.cardView.showResultCard(bestCard, this.userProfileModel);
+      // Also display the best card (no autoplay on 10X summary inspection)
+      this.cardView.showResultCard(bestCard, this.userProfileModel, { autoPlayAudio: false, animateReveal: true });
     } catch (err) {
       console.error('[GachaController] Multi-pull failed:', err);
       this.cardView.toast(t('llmFail') || 'Multi-pull failed');

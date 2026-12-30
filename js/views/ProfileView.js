@@ -59,6 +59,9 @@ export class ProfileView {
     this.hdrProfileName = this.$('#hdrProfileName');
     this.profileDlg = this.$('#profileDlg');
     this.btnSaveProfile = this.$('#btnSaveProfile');
+    this.uCustomId = this.$('#uCustomId');
+    this.btnSwitchUserId = this.$('#btnSwitchUserId');
+    this.uCustomIdStatus = this.$('#uCustomIdStatus');
 
     // Country search filter - Vietnamese accent-insensitive matching
     this._countrySearchInput = this.inputs.countrySearch;
@@ -354,6 +357,29 @@ export class ProfileView {
     if (this.hdrProfileName) {
       this.hdrProfileName.textContent = name || 'Profile';
     }
+  }
+
+  updateUserIdDisplay(userId, message = '') {
+    if (this.uCustomId && userId) {
+      this.uCustomId.value = userId;
+    }
+    if (this.uCustomIdStatus) {
+      this.uCustomIdStatus.textContent = message || `Active ID: ${userId || '—'}`;
+    }
+  }
+
+  bindSwitchUserId(onSwitch) {
+    if (!this.btnSwitchUserId || !this.uCustomId) return;
+    const trigger = () => {
+      if (typeof onSwitch === 'function') onSwitch(this.uCustomId.value);
+    };
+    this.btnSwitchUserId.onclick = trigger;
+    this.uCustomId.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        trigger();
+      }
+    });
   }
 
   openProfileModal() {

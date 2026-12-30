@@ -5,7 +5,7 @@
  * Cursed Items awards, Gem rewards with DB sync, and Museum of Curiosities integration.
  */
 
-import { STORY_TONE_CONFIG } from '../models/StoryModel.js';
+import { STORY_TONE_CONFIG, getRarityStoryConfig, pickSmartMiniGame } from '../models/StoryModel.js';
 
 export class StoryController {
   constructor({ userProfileModel, storyModel, inventoryModel, storyView, cardView, audioView, miniGameView }) {
@@ -56,24 +56,15 @@ export class StoryController {
     this.chapterResults = [];
   }
 
-  // Determine number of chapters based on card rarity
-  // Common=1, Mid=2, Rare=3, Mythic=4
-  // For Secret/Limit cards with explicit miniGames, ensure enough chapters to play them.
+  // Determine number of chapters based on card rarity (Common=1, Mid=2, Rare=3, Mythic=4)
   _getTotalChapters(tier, card = this.currentCard) {
-    if (card && (card.isSecretRecipe || card.isLimitCard) && Array.isArray(card.miniGames) && card.miniGames.length > 0) {
-      return Math.max(4, card.miniGames.length + 1);
-    }
-    const t = (tier || 'common').toLowerCase();
-    if (t === 'myth' || t === 'mythic') return 4;
-    if (t === 'rare') return 3;
-    if (t === 'mid') return 2;
-    return 1; // common
+    return getRarityStoryConfig(tier, card).chapters;
   }
 
   // Map chapter index to mini-game key.
-  // Honors `card.miniGames` order when present on a Secret/Mythic/Limit card
-  // instead of replacing them with the default cycle.
-  _getMiniGameForChapter(chapterIdx, card = this.currentCard) {
+  // Honors `card.miniGames` order on Secret/Mythic/Limit cards, or picks the
+  // AI/smart-matched gameId from the chapter's miniGameContext when present.
+  _getMiniGameForChapter(chapterIdx, card = this.currentCard, chapterObj = null, usedGames = new Set()) {
     if (
       card &&
       (card.isSecretRecipe || card.isLimitCard || card.tier === 'myth') &&
@@ -82,15 +73,10 @@ export class StoryController {
     ) {
       return card.miniGames[chapterIdx % card.miniGames.length];
     }
-    const games = [
-      'dino_runner',
-      'green_zone_timing',
-      'puzzle_unlock',
-      'rhythm_catcher',
-      'mash_clash',
-      'lockpick_dial'
-    ];
-    return games[chapterIdx % games.length];
+    if (chapterObj && chapterObj.miniGameContext && chapterObj.miniGameContext.gameId) {
+      return chapterObj.miniGameContext.gameId;
+    }
+    return pickSmartMiniGame(chapterObj ? chapterObj.text : '', card, usedGames, chapterIdx);
   }
 
   // Gem rewards by rarity (critical success bonus)
@@ -125,6 +111,7 @@ export class StoryController {
     this.currentChapter = 0;
     this.totalChapters = this._getTotalChapters(this.currentCard.tier, this.currentCard);
     this.chapterResults = [];
+    this._usedMiniGames = new Set();
 
     const inp = this.lastInput || this.userProfileModel.getInputs();
 
@@ -172,17 +159,17 @@ export class StoryController {
     this.isStoryBusy = true;
 
     const t = k => this.userProfileModel.t(k);
-    const chapterLabel = t('ch' + this.currentStage) || `Chapter ${this.currentStage}`;
+    const chapterObj = Array.isArray(localizedStory.chapters) ? localizedStory.chapters[this.currentChapter] : null;
+    const chapterLabel = (chapterObj && chapterObj.title) || t('ch' + this.currentStage) || `Chapter ${this.currentStage}`;
 
-    // Each chapter has its own narrative text from the story
-    // For chapters beyond the base 2, we generate continuation text
     let chapterText = '';
-    if (this.currentStage === 1) {
+    if (chapterObj && chapterObj.text) {
+      chapterText = chapterObj.text;
+    } else if (this.currentStage === 1) {
       chapterText = localizedStory.ch1;
     } else if (this.currentStage === 2) {
       chapterText = localizedStory.ch2;
     } else {
-      // Chapters 3+ (for Rare/Mythic) - generate continuation based on tone
       chapterText = this._generateContinuationChapter(localizedStory, this.currentStage);
     }
 
@@ -190,13 +177,25 @@ export class StoryController {
     await this.storyView.typeChapter(this.currentStage, chapterLabel, chapterText);
     this.audioView.chime();
 
-    // After each chapter except the last, play a mini-game
-    if (this.currentChapter < this.totalChapters - 1) {
-      const gameKey = this._getMiniGameForChapter(this.currentChapter, this.currentCard);
-      const gameResult = await this._playMiniGame(gameKey);
+    // Rarity-scaled mini-game trigger:
+    // Common: 0-1 (plays 1 if chapter carries miniGameContext or 50% chance)
+    // Mid: 1-2, Rare: 2-3, Mythic/Limit: 3-4 distinct (honors card.miniGames order)
+    const cfg = getRarityStoryConfig(this.currentCard && this.currentCard.tier, this.currentCard);
+    const playedCount = this.chapterResults.length;
+    const hasNextChapter = this.currentChapter < this.totalChapters - 1;
+    const shouldPlayMiniGame = playedCount < cfg.maxGames && (
+      hasNextChapter ||
+      playedCount < cfg.minGames ||
+      (cfg.chapters === 1 && chapterObj && chapterObj.miniGameContext && playedCount === 0)
+    );
+
+    if (shouldPlayMiniGame) {
+      const used = this._usedMiniGames || (this._usedMiniGames = new Set());
+      const gameKey = this._getMiniGameForChapter(this.currentChapter, this.currentCard, chapterObj, used);
+      used.add(gameKey);
+      const gameResult = await this._playMiniGame(gameKey, chapterObj ? chapterObj.miniGameContext : null);
       this.chapterResults.push(gameResult);
 
-      // Brief narrative bridge based on mini-game result
       const bridgeText = this._generateBridgeText(gameResult, this.currentChapter + 1);
       await this.storyView.typeChapter(
         this.currentStage + 0.5,
@@ -342,8 +341,16 @@ export class StoryController {
     };
   }
 
-  async _playMiniGame(gameKey) {
-    const ctx = this._generateMiniGameContext(gameKey, this.currentChapter, this.currentStory[this.userProfileModel.lang] || this.currentStory.en);
+  async _playMiniGame(gameKey, presetCtx = null) {
+    const localized = this.currentStory[this.userProfileModel.lang] || this.currentStory.en;
+    const generated = this._generateMiniGameContext(gameKey, this.currentChapter, localized);
+    const ctx = presetCtx ? {
+      ...generated,
+      missionTitle: presetCtx.missionTitle || generated.missionTitle,
+      objectiveHint: presetCtx.objectiveHint || generated.objectiveHint,
+      winConsequence: presetCtx.winConsequence || generated.winConsequence,
+      loseConsequence: presetCtx.loseConsequence || generated.loseConsequence
+    } : generated;
 
     return new Promise(resolve => {
       this.miniGameView.start(gameKey, {
@@ -545,24 +552,30 @@ export class StoryController {
       this.storyView.renderIntro(localizedStory.intro, this.currentCard);
     }
 
-    for (let n = 1; n <= this.currentStage; n++) {
-      const p = this.storyView.getChapterParagraph(n, t('ch' + n));
+    for (let n = 1; n <= Math.min(this.currentStage, this.totalChapters); n++) {
+      const chObj = Array.isArray(localizedStory.chapters) ? localizedStory.chapters[n - 1] : null;
+      const p = this.storyView.getChapterParagraph(n, (chObj && chObj.title) || t('ch' + n) || `Chapter ${n}`);
       let text = '';
-      if (n === 1) text = localizedStory.ch1;
+      if (chObj && chObj.text) text = chObj.text;
+      else if (n === 1) text = localizedStory.ch1;
       else if (n === 2) text = localizedStory.ch2;
-      else if (n <= this.totalChapters) text = this._generateContinuationChapter(localizedStory, n);
-      else text = localizedStory.choices[this.currentChoiceIndex]?.ch3 || '';
+      else text = this._generateContinuationChapter(localizedStory, n);
       p.textContent = text;
     }
 
-    if (this.currentStage >= 2 && this.currentChoiceIndex < 0) {
+    if (this.currentChoiceIndex >= 0 && localizedStory.choices[this.currentChoiceIndex]) {
+      const pEnd = this.storyView.getChapterParagraph(this.totalChapters + 1, t('ch3'));
+      pEnd.textContent = localizedStory.choices[this.currentChoiceIndex].ch3 || '';
+    }
+
+    if (this.currentStage >= this.totalChapters && this.currentChoiceIndex < 0) {
       this.storyView.renderChoices(
         localizedStory.choices,
         i => this.handleChoiceSelection(i),
         -1,
         this.currentCard
       );
-    } else if (this.currentChoiceIndex >= 0) {
+    } else if (this.currentChoiceIndex >= 0 && localizedStory.choices[this.currentChoiceIndex]) {
       this.storyView.renderChoices(
         localizedStory.choices,
         null,
