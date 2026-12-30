@@ -59,7 +59,7 @@ export const SECRET_RECIPES = [{
             skinTone: 'any',
             era: 'any'
         },
-        dropChance: 1.0,
+        dropChance: 0.001,
         customImage: '/js/data/assets/mythic/bk.png',
         customAudio: '/js/data/assets/mythic/bk.mp3',
         customIntro: 'Một thực thể sẽ gay được nhà phát triển ưu ái thêm vô với mục địch chơi ngu.',
@@ -78,7 +78,7 @@ export const SECRET_RECIPES = [{
             skinTone: 'any',
             era: 'any'
         },
-        dropChance: 0.05,
+        dropChance: 0.001,
         customImage: '/js/data/assets/mythic/chronomancer.png',
         customAudio: '/assets/mythic/chronomancer.mp3',
         customIntro: 'A rogue archivist who stitches timelines back together with pocket-watch thread.',
