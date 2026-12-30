@@ -145,6 +145,15 @@ export class GachaController {
       const inp = this.userProfileModel.getInputs();
       this.lastInput = inp;
 
+      // Evaluate SECRET_RECIPES UNCONDITIONALLY on every 1X spin BEFORE
+      // normal rarity/pool selection. recipe.dropChance IS the real probability.
+      const matchedRecipe = typeof this.gachaModel.evaluateSecretRecipes === 'function'
+        ? this.gachaModel.evaluateSecretRecipes(inp)
+        : null;
+      const secretWinner = matchedRecipe
+        ? this.gachaModel.buildSecretCard(matchedRecipe, inp)
+        : null;
+
       this.rouletteView.setStatus(t('st_search'), true);
 
       let pool = [];
@@ -154,8 +163,11 @@ export class GachaController {
         // Use instant spin candidates (pre-fetched, scored, 20 cards with resolved images)
         pool = await this.wikipediaModel.getInstantSpinCandidates(inp, 20);
         // If pool is empty or too small, fall back to full fetchPool
-        if (pool.length < 30) {
-          pool = await this.wikipediaModel.fetchPool(inp);
+        if (pool.length < 20) {
+          const livePool = await this.wikipediaModel.fetchPool(inp);
+          if (Array.isArray(livePool) && livePool.length > pool.length) {
+            pool = livePool;
+          }
         }
       } catch (err) {
         isLiveWikipedia = false;
@@ -185,7 +197,9 @@ export class GachaController {
       });
 
       this.rouletteView.setStatus(
-        isLiveWikipedia ? t('st_found', { n: pool.length }) : t('st_offline'),
+        secretWinner
+          ? '★ LIMIT / MYTHIC SIGNAL DETECTED!'
+          : (isLiveWikipedia ? t('st_found', { n: pool.length }) : t('st_offline')),
         true
       );
 
@@ -193,7 +207,13 @@ export class GachaController {
 
       // Build the 80-card wheel strip
       const forceRare = this.gachaModel.isPityGuaranteed();
-      const { list, winner } = this.gachaModel.buildWheel(pool, forceRare);
+      let { list, winner } = this.gachaModel.buildWheel(pool, forceRare);
+
+      // Override winner directly with matched Secret/Limit card
+      if (secretWinner) {
+        winner = secretWinner;
+        list[WIN_INDEX] = secretWinner;
+      }
 
       this.rouletteView.renderTrack(list);
       this.rouletteView.setStatus(t('st_spin'), true);
@@ -213,10 +233,12 @@ export class GachaController {
       // Trigger audio fanfare and screen effects
       this.audioView.win(winner.tier);
       if (winner.tier !== 'common') {
-        const colors = winner.tier === 'rare'
-          ? ['#ffd700', '#eb4b4b', '#fff', '#ff9d00']
-          : ['#d32ce6', '#8847ff', '#ff007f', '#fff'];
-        this.cardView.confetti(winner.tier === 'rare' ? 260 : 130, colors);
+        const colors = winner.tier === 'myth'
+          ? ['#ff007f', '#ffd700', '#00f3ff', '#ffffff']
+          : winner.tier === 'rare'
+            ? ['#ffd700', '#eb4b4b', '#fff', '#ff9d00']
+            : ['#d32ce6', '#8847ff', '#ff007f', '#fff'];
+        this.cardView.confetti(winner.tier === 'myth' ? 320 : winner.tier === 'rare' ? 260 : 130, colors);
       }
       this.rouletteView.triggerScreenEffects(winner.tier);
 

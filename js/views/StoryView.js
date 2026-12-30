@@ -85,7 +85,13 @@ export class StoryView {
 
     const tName = targetCard.name;
     const tTier = targetCard.tier || 'common';
-    const tTierLabel = t('r_' + tTier);
+    const rawTierLabel = t('r_' + tTier);
+    const tTierLabel = (tTier === 'myth' || targetCard.isLimitCard || targetCard.isSecretRecipe)
+      ? 'LIMIT · MYTHIC'
+      : (rawTierLabel && rawTierLabel !== 'r_' + tTier ? rawTierLabel : tTier.toUpperCase());
+    const tYears = (targetCard.birth == null)
+      ? ((targetCard.isLimitCard || targetCard.isSecretRecipe) ? 'LIMIT · MYTHIC' : '—')
+      : `${targetCard.birth}${targetCard.death ? ' – ' + targetCard.death : ''}`;
     const tInitials = targetCard.name
       .split(/\s+/)
       .filter(Boolean)
@@ -129,7 +135,7 @@ export class StoryView {
           <div class="char-meta target-meta">
             <span class="char-badge target-badge t-${tTier}">${targetCard.targetRole ? targetCard.targetRole : tTierLabel}</span>
             <strong class="char-name">${tName}</strong>
-            <span class="char-sub">${targetCard.birth}${targetCard.death ? ' – ' + targetCard.death : ''}</span>
+            <span class="char-sub">${tYears}</span>
           </div>
           <div class="char-avatar target-avatar-circle" style="${tAvatarBg}">
             ${targetCard.img ? `<img src="${targetCard.img}" alt="${tName}" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;" onerror="this.remove()">` : `<span class="avatar-initials">${tInitials}</span>`}

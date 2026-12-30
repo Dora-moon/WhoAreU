@@ -364,82 +364,133 @@ export async function insertUserCard({
 // Query discovered_characters with active filters. Prioritizes rows that
 // already have a portrait (img_url NOT NULL) and shuffles with RANDOM() so
 // every spin draws from a fresh, image-verified cast.
-export async function queryDiscoveredCharacters({ universe, country, gender, limit = 120 } = {}) {
+export async function queryDiscoveredCharacters({ universe, country, gender, limit = 120, excludeKeys = [] } = {}) {
   const safeLimit = Math.max(1, Math.min(200, Number(limit) || 120));
+  // excludeKeys: array of char_key strings to hide (up to 100) so the pool
+  // never re-serves characters the client already pulled this session.
+  const cleanExclude = Array.isArray(excludeKeys)
+    ? excludeKeys.map(k => String(k || '').trim()).filter(Boolean).slice(0, 100)
+    : [];
+
+  const normFilter = v => {
+    if (v == null) return null;
+    const s = String(v).trim();
+    if (!s || s.toLowerCase() === 'any') return null;
+    return s;
+  };
+  const fUniverse = normFilter(universe);
+  const fCountry = normFilter(country);
+  const fGender = normFilter(gender);
+  const applyUniverse = fUniverse && fUniverse.toLowerCase() !== 'multiverse';
 
   if (!sql) {
     let arr = [...fallbackStore.discoveredCharacters.values()];
-    if (universe) arr = arr.filter(c => !c.universe || c.universe === universe);
-    if (country) arr = arr.filter(c => !c.country || c.country === country);
-    if (gender) arr = arr.filter(c => !c.gender || c.gender === gender);
+    if (applyUniverse) arr = arr.filter(c => !c.universe || c.universe === fUniverse);
+    if (fCountry) arr = arr.filter(c => !c.country || c.country === fCountry);
+    if (fGender) arr = arr.filter(c => !c.gender || c.gender === fGender);
+    if (cleanExclude.length) {
+      const exSet = new Set(cleanExclude);
+      arr = arr.filter(c => !exSet.has(c.char_key));
+    }
     // Prioritize rows with a portrait, then shuffle.
     arr.sort((a, b) => (b.img_url ? 1 : 0) - (a.img_url ? 1 : 0));
     for (let i = arr.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [arr[i], arr[j]] = [arr[j], arr[i]];
     }
-    return arr.slice(0, safeLimit);
+    // Re-apply portrait priority after full shuffle so rows with img_url always come first.
+    const withImg = arr.filter(c => Boolean(c.img_url));
+    const withoutImg = arr.filter(c => !c.img_url);
+    return [...withImg, ...withoutImg].slice(0, safeLimit);
   }
 
   await ensureTables();
+
+  // WHERE clause built with safe tagged templates so a malformed excludeKey
+  // can never break the parameter binding.
+  const whereParts = [];
+  if (applyUniverse) whereParts.push(sql`universe = ${fUniverse}`);
+  if (fCountry) whereParts.push(sql`country = ${fCountry}`);
+  if (fGender) whereParts.push(sql`gender = ${fGender}`);
+  if (cleanExclude.length) {
+    whereParts.push(sql`char_key != ALL(${cleanExclude})`);
+  }
+  const whereClause = whereParts.length
+    ? whereParts.reduce((acc, part) => sql`${acc} AND ${part}`)
+    : sql`1 = 1`;
 
   const result = await sql`
     SELECT char_key, name, en_title, universe, country, gender, ethnicity, religion,
            era_year, target_role, bio_vi, bio_en, img_url, source_wiki, updated_at
     FROM discovered_characters
-    WHERE (${universe ? sql`universe = ${universe}` : sql`1 = 1`}
-      AND ${country ? sql`country = ${country}` : sql`1 = 1`}
-      AND ${gender ? sql`gender = ${gender}` : sql`1 = 1`})
+    WHERE ${whereClause}
     ORDER BY (img_url IS NULL) ASC, RANDOM()
     LIMIT ${safeLimit}
   `;
   return getRows(result);
 }
 
+// Column limits matching discovered_characters schema so oversized strings
+// never trigger Postgres parameter errors.
+const DISCOVERED_COL_LIMITS = {
+  char_key: 240,
+  name: 240,
+  en_title: 240,
+  universe: 45,
+  country: 95,
+  gender: 45,
+  ethnicity: 95,
+  religion: 95,
+  target_role: 240,
+  bio_vi: 4000,
+  bio_en: 4000,
+  img_url: 2048,
+  source_wiki: 115
+};
+
+function safeStr(val, maxLen, fallback = null) {
+  if (val === undefined || val === null) return fallback;
+  if (typeof val === 'number' && !Number.isFinite(val)) return fallback;
+  const s = String(val).trim();
+  if (!s || s === 'undefined' || s === 'null' || s === 'NaN') return fallback;
+  return s.length > maxLen ? s.slice(0, maxLen) : s;
+}
+
 // Sanitize a single discovered-character record into safe DB values.
-// undefined -> null, eraYear -> valid integer or null, every string is
+// undefined / NaN -> null, era_year -> valid integer or null, every string is
 // coerced + trimmed + truncated so a malformed or oversized value can NEVER
 // cause a Postgres parameter error. Returns null when there is no usable
 // char_key, so callers can filter the batch before inserting.
-function sanitizeDiscoveredChar(c) {
+export function sanitizeDiscoveredChar(c) {
   if (!c || typeof c !== 'object') return null;
 
-  const charKeyRaw = c.char_key || c.charKey || c.id || c.name || '';
-  const char_key = String(charKeyRaw).trim().slice(0, 240);
+  const charKeyRaw = c.char_key ?? c.charKey ?? c.id ?? c.name ?? c.title ?? '';
+  const char_key = safeStr(charKeyRaw, DISCOVERED_COL_LIMITS.char_key, null);
   if (!char_key) return null;
 
-  const name = String(c.name || c.title || char_key).trim().slice(0, 240);
-  const en_title = (c.en_title || c.enTitle)
-    ? String(c.en_title || c.enTitle).trim().slice(0, 240)
-    : null;
-  const universe = String(c.universe || 'historical').trim().slice(0, 45);
-  const country = String(c.country || c.countryId || 'any').trim().slice(0, 95);
-  const gender = String(c.gender || 'any').trim().slice(0, 45);
-  const ethnicity = String(c.ethnicity || 'any').trim().slice(0, 95);
-  const religion = String(c.religion || 'any').trim().slice(0, 95);
+  const name = safeStr(c.name ?? c.title ?? char_key, DISCOVERED_COL_LIMITS.name, char_key);
+  const en_title = safeStr(c.en_title ?? c.enTitle ?? c.wikiTitle ?? null, DISCOVERED_COL_LIMITS.en_title, null);
+  const universe = safeStr(c.universe, DISCOVERED_COL_LIMITS.universe, 'historical');
+  const country = safeStr(c.country ?? c.countryId, DISCOVERED_COL_LIMITS.country, 'any');
+  const gender = safeStr(c.gender, DISCOVERED_COL_LIMITS.gender, 'any');
+  const ethnicity = safeStr(c.ethnicity, DISCOVERED_COL_LIMITS.ethnicity, 'any');
+  const religion = safeStr(c.religion, DISCOVERED_COL_LIMITS.religion, 'any');
 
   // era_year must be a valid integer or null — never a float, NaN, or string.
-  const yr = Number(c.era_year ?? c.eraYear ?? c.birth);
-  const eraYear = Number.isFinite(yr) ? Math.trunc(yr) : null;
+  const rawYr = c.era_year ?? c.eraYear ?? c.birth;
+  let eraYear = null;
+  if (rawYr !== undefined && rawYr !== null && rawYr !== '') {
+    const yr = Number(rawYr);
+    if (Number.isFinite(yr) && yr >= -10000 && yr <= 3000) {
+      eraYear = Math.trunc(yr);
+    }
+  }
 
-  const target_role = (c.target_role || c.targetRole)
-    ? String(c.target_role || c.targetRole).trim().slice(0, 240)
-    : null;
-
-  const bio_vi = (c.bio_vi || c.bioVi || c.summaryVi)
-    ? String(c.bio_vi || c.bioVi || c.summaryVi)
-    : null;
-  const bio_en = (c.bio_en || c.bioEn || c.summaryEn)
-    ? String(c.bio_en || c.bioEn || c.summaryEn)
-    : null;
-
-  const img_url = (c.img_url || c.imgUrl || c.imageUrl || c.img)
-    ? String(c.img_url || c.imgUrl || c.imageUrl || c.img)
-    : null;
-
-  const source_wiki = (c.source_wiki || c.sourceWiki)
-    ? String(c.source_wiki || c.sourceWiki).trim().slice(0, 115)
-    : null;
+  const target_role = safeStr(c.target_role ?? c.targetRole, DISCOVERED_COL_LIMITS.target_role, null);
+  const bio_vi = safeStr(c.bio_vi ?? c.bioVi ?? c.summaryVi, DISCOVERED_COL_LIMITS.bio_vi, null);
+  const bio_en = safeStr(c.bio_en ?? c.bioEn ?? c.summaryEn, DISCOVERED_COL_LIMITS.bio_en, null);
+  const img_url = safeStr(c.img_url ?? c.imgUrl ?? c.imageUrl ?? c.img, DISCOVERED_COL_LIMITS.img_url, null);
+  const source_wiki = safeStr(c.source_wiki ?? c.sourceWiki ?? c.source, DISCOVERED_COL_LIMITS.source_wiki, 'wiki');
 
   return {
     char_key,
@@ -460,53 +511,79 @@ function sanitizeDiscoveredChar(c) {
 }
 
 // Batch upsert (max 60 items) into discovered_characters.
-// img_url is never downgraded: COALESCE(EXCLUDED.img_url, existing) keeps the
-// first portrait we ever found. country is never downgraded to 'any' either.
-// bio_vi / bio_en are never downgraded either: COALESCE(EXCLUDED.bio_vi,
-// existing) preserves the first bio we ever stored.
+// img_url, bio_vi, and bio_en are never downgraded to null/empty:
+// COALESCE(NULLIF(EXCLUDED.col, ''), existing) keeps the first good value.
+// country is never downgraded to 'any' either.
 //
-// Every item is sanitized up-front and inserted individually inside try/catch
-// so ONE malformed record can never abort the whole batch or crash the
-// function with a Postgres parameter error. Returns { success, upserted,
-// errors } so the caller can verify persistence in the browser console.
+// Checks whether each char_key already existed before upserting so the caller
+// gets accurate { success: true, inserted, updated, total, upserted, errors }.
 export async function upsertDiscoveredCharacters(characters) {
   if (!Array.isArray(characters) || !characters.length) {
-    return { success: true, upserted: 0, errors: [] };
+    const total = !sql ? fallbackStore.discoveredCharacters.size : 0;
+    return { success: true, inserted: 0, updated: 0, total, upserted: 0, errors: [] };
   }
   const clean = characters
     .map(sanitizeDiscoveredChar)
     .filter(Boolean)
     .slice(0, 60);
   if (!clean.length) {
-    return { success: true, upserted: 0, errors: [] };
+    const total = !sql ? fallbackStore.discoveredCharacters.size : 0;
+    return { success: true, inserted: 0, updated: 0, total, upserted: 0, errors: [] };
   }
 
   if (!sql) {
-    let n = 0;
+    let inserted = 0;
+    let updated = 0;
     for (const c of clean) {
       const key = c.char_key;
       const existing = fallbackStore.discoveredCharacters.get(key);
-      const merged = existing
-        ? {
-            ...existing,
-            ...c,
-            img_url: c.img_url || existing.img_url,
-            country: c.country && c.country !== 'any' ? c.country : (existing.country || 'any'),
-            updated_at: new Date().toISOString()
-          }
-        : { ...c, updated_at: new Date().toISOString() };
-      fallbackStore.discoveredCharacters.set(key, merged);
-      n++;
+      if (existing) {
+        const merged = {
+          ...existing,
+          name: c.name || existing.name,
+          en_title: c.en_title || existing.en_title || null,
+          universe: c.universe || existing.universe || 'historical',
+          country: c.country && c.country !== 'any' ? c.country : (existing.country || 'any'),
+          gender: c.gender && c.gender !== 'any' ? c.gender : (existing.gender || 'any'),
+          ethnicity: c.ethnicity && c.ethnicity !== 'any' ? c.ethnicity : (existing.ethnicity || 'any'),
+          religion: c.religion && c.religion !== 'any' ? c.religion : (existing.religion || 'any'),
+          era_year: c.era_year !== null && c.era_year !== undefined ? c.era_year : (existing.era_year ?? null),
+          target_role: c.target_role || existing.target_role || null,
+          bio_vi: c.bio_vi || existing.bio_vi || null,
+          bio_en: c.bio_en || existing.bio_en || null,
+          img_url: c.img_url || existing.img_url || null,
+          source_wiki: c.source_wiki || existing.source_wiki || 'wiki',
+          updated_at: new Date().toISOString()
+        };
+        fallbackStore.discoveredCharacters.set(key, merged);
+        updated++;
+      } else {
+        fallbackStore.discoveredCharacters.set(key, { ...c, updated_at: new Date().toISOString() });
+        inserted++;
+      }
     }
-    return { success: true, upserted: n, errors: [] };
+    return {
+      success: true,
+      inserted,
+      updated,
+      total: fallbackStore.discoveredCharacters.size,
+      upserted: inserted + updated,
+      errors: []
+    };
   }
 
   await ensureTables();
 
-  let upserted = 0;
+  let inserted = 0;
+  let updated = 0;
   const errors = [];
   for (const c of clean) {
     try {
+      const existedRes = await sql`
+        SELECT 1 FROM discovered_characters WHERE char_key = ${c.char_key} LIMIT 1
+      `;
+      const existed = getRows(existedRes).length > 0;
+
       await sql`
         INSERT INTO discovered_characters (
           char_key, name, en_title, universe, country, gender, ethnicity, religion,
@@ -528,19 +605,33 @@ export async function upsertDiscoveredCharacters(characters) {
           ${c.source_wiki}
         )
         ON CONFLICT (char_key) DO UPDATE SET
-          img_url = COALESCE(EXCLUDED.img_url, discovered_characters.img_url),
-          country = COALESCE(NULLIF(EXCLUDED.country, 'any'), discovered_characters.country),
-          bio_vi = COALESCE(EXCLUDED.bio_vi, discovered_characters.bio_vi),
-          bio_en = COALESCE(EXCLUDED.bio_en, discovered_characters.bio_en),
+          name = COALESCE(NULLIF(EXCLUDED.name, ''), discovered_characters.name),
+          en_title = COALESCE(NULLIF(EXCLUDED.en_title, ''), discovered_characters.en_title),
+          img_url = COALESCE(NULLIF(EXCLUDED.img_url, ''), discovered_characters.img_url),
+          country = COALESCE(NULLIF(NULLIF(EXCLUDED.country, ''), 'any'), discovered_characters.country),
+          bio_vi = COALESCE(NULLIF(EXCLUDED.bio_vi, ''), discovered_characters.bio_vi),
+          bio_en = COALESCE(NULLIF(EXCLUDED.bio_en, ''), discovered_characters.bio_en),
+          target_role = COALESCE(NULLIF(EXCLUDED.target_role, ''), discovered_characters.target_role),
+          era_year = COALESCE(EXCLUDED.era_year, discovered_characters.era_year),
           updated_at = CURRENT_TIMESTAMP
       `;
-      upserted++;
+      if (existed) updated++;
+      else inserted++;
     } catch (err) {
       errors.push(`${c.char_key}: ${err.message || String(err)}`);
     }
   }
 
-  return { success: true, upserted, errors };
+  let total = inserted + updated;
+  try {
+    const cntRes = await sql`SELECT COUNT(*)::int AS cnt FROM discovered_characters`;
+    const cntRows = getRows(cntRes);
+    if (cntRows.length && Number.isFinite(Number(cntRows[0].cnt))) {
+      total = Number(cntRows[0].cnt);
+    }
+  } catch (_) {}
+
+  return { success: true, inserted, updated, total, upserted: inserted + updated, errors };
 }
 
 export async function trackCardExport(cardId, userId = null) {

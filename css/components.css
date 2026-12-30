@@ -1969,6 +1969,66 @@ dialog::backdrop {
   gap: 12px;
 }
 
+.admin-section-title {
+  margin: 14px 0 8px;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--c-yellow, #ffd700);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.admin-recipe-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.admin-recipe-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 2px solid #ff007f;
+  border-radius: 12px;
+  background: rgba(255, 0, 127, 0.08);
+  font-size: 0.8rem;
+}
+
+.admin-recipe-meta,
+.admin-recipe-conds {
+  color: var(--muted);
+  word-break: break-word;
+  font-size: 0.75rem;
+}
+
+.admin-force-pull-btn {
+  margin-top: 6px;
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  background: linear-gradient(90deg, #ff007f, #ffd700);
+  color: #111;
+  font-weight: 800;
+}
+
+.t-myth,
+.is-limit-card {
+  border-color: #ff007f !important;
+  box-shadow: 0 0 24px rgba(255, 0, 127, 0.35), 0 0 12px rgba(255, 215, 0, 0.25);
+}
+
+.limit-mythic-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff007f, #ffd700);
+  color: #111;
+  font-weight: 900;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+}
+
 /* ==========================================================================
    Story Tone Selector (Profile Dialog)
    ========================================================================== */

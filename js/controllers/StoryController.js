@@ -58,7 +58,11 @@ export class StoryController {
 
   // Determine number of chapters based on card rarity
   // Common=1, Mid=2, Rare=3, Mythic=4
-  _getTotalChapters(tier) {
+  // For Secret/Limit cards with explicit miniGames, ensure enough chapters to play them.
+  _getTotalChapters(tier, card = this.currentCard) {
+    if (card && (card.isSecretRecipe || card.isLimitCard) && Array.isArray(card.miniGames) && card.miniGames.length > 0) {
+      return Math.max(4, card.miniGames.length + 1);
+    }
     const t = (tier || 'common').toLowerCase();
     if (t === 'myth' || t === 'mythic') return 4;
     if (t === 'rare') return 3;
@@ -66,8 +70,18 @@ export class StoryController {
     return 1; // common
   }
 
-  // Map chapter index to mini-game key (cycles through 6 games)
-  _getMiniGameForChapter(chapterIdx) {
+  // Map chapter index to mini-game key.
+  // Honors `card.miniGames` order when present on a Secret/Mythic/Limit card
+  // instead of replacing them with the default cycle.
+  _getMiniGameForChapter(chapterIdx, card = this.currentCard) {
+    if (
+      card &&
+      (card.isSecretRecipe || card.isLimitCard || card.tier === 'myth') &&
+      Array.isArray(card.miniGames) &&
+      card.miniGames.length > 0
+    ) {
+      return card.miniGames[chapterIdx % card.miniGames.length];
+    }
     const games = [
       'dino_runner',
       'green_zone_timing',
@@ -109,7 +123,7 @@ export class StoryController {
     this.currentStage = 0;
     this.currentChoiceIndex = -1;
     this.currentChapter = 0;
-    this.totalChapters = this._getTotalChapters(this.currentCard.tier);
+    this.totalChapters = this._getTotalChapters(this.currentCard.tier, this.currentCard);
     this.chapterResults = [];
 
     const inp = this.lastInput || this.userProfileModel.getInputs();
@@ -178,7 +192,7 @@ export class StoryController {
 
     // After each chapter except the last, play a mini-game
     if (this.currentChapter < this.totalChapters - 1) {
-      const gameKey = this._getMiniGameForChapter(this.currentChapter);
+      const gameKey = this._getMiniGameForChapter(this.currentChapter, this.currentCard);
       const gameResult = await this._playMiniGame(gameKey);
       this.chapterResults.push(gameResult);
 
@@ -469,7 +483,15 @@ export class StoryController {
         countryId: c.countryId,
         desc: c.desc,
         summary: (c.summary || '').slice(0, 420),
-        img: c.img,
+        img: c.customImage || c.img,
+        customImage: c.customImage || null,
+        customAudio: c.customAudio || null,
+        customIntro: c.customIntro || null,
+        goalObjective: c.goalObjective || null,
+        miniGames: Array.isArray(c.miniGames) ? [...c.miniGames] : [],
+        isSecretRecipe: Boolean(c.isSecretRecipe),
+        isLimitCard: Boolean(c.isLimitCard),
+        rarity: c.rarity || null,
         url: c.url,
         urlVi: c.urlVi,
         tier: c.tier || 'common',

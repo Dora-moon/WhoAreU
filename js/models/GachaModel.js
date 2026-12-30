@@ -89,12 +89,78 @@ export class GachaModel {
     return null;
   }
 
-  // Evaluate every SecretRecipe against the current profile inputs.
-  // Returns the first recipe whose conditions match, or null.
-  evaluateSecretRecipes(inputs = {}) {
-    const norm = s => String(s || '').trim().toLowerCase();
+  // Convert rgb(r, g, b) / rgba(r, g, b, a) / #rgb / #rrggbb to lowercase #rrggbb.
+  static normalizeColorToHex(val) {
+    if (!val) return '';
+    const s = String(val).trim().toLowerCase();
+    if (!s || s === 'any') return s;
+    const hex6 = s.match(/^#([0-9a-f]{6})$/i);
+    if (hex6) return `#${hex6[1].toLowerCase()}`;
+    const hex3 = s.match(/^#([0-9a-f]{3})$/i);
+    if (hex3) {
+      const [r, g, b] = hex3[1].toLowerCase().split('');
+      return `#${r}${r}${g}${g}${b}${b}`;
+    }
+    const rgb = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/);
+    if (rgb) {
+      const toHex = n => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0');
+      return `#${toHex(rgb[1])}${toHex(rgb[2])}${toHex(rgb[3])}`;
+    }
+    return s;
+  }
+
+  // Normalize country/ethnicity aliases (e.g. vietnam/vietnamese/vn -> 'vietnam').
+  static normalizeGeoOrEth(val) {
+    const s = String(val || '').trim().toLowerCase();
+    if (!s || s === 'any') return 'any';
+    if (s === 'vn' || s === 'vietnam' || s === 'vietnamese' || s === 'việt nam' || s === 'viet nam' || s === 'kinh') {
+      return 'vietnam';
+    }
+    return s;
+  }
+
+  // Evaluate a single recipe's era condition against the user's era input.
+  static matchesEraCondition(recipeEra, userInputs = {}) {
+    if (recipeEra === undefined || recipeEra === null || recipeEra === '' || String(recipeEra).trim().toLowerCase() === 'any') {
+      return true;
+    }
+
+    const rawUserEra = userInputs.selectedMinYear ?? userInputs.eraYear ?? userInputs.year ?? userInputs.era;
+    const userNum = (rawUserEra !== undefined && rawUserEra !== null && rawUserEra !== '')
+      ? Number(rawUserEra)
+      : NaN;
+
+    // Range object: { min, max }
+    if (typeof recipeEra === 'object' && recipeEra !== null) {
+      if (!Number.isFinite(userNum)) return false;
+      const hasMin = recipeEra.min !== undefined && recipeEra.min !== null && recipeEra.min !== '';
+      const hasMax = recipeEra.max !== undefined && recipeEra.max !== null && recipeEra.max !== '';
+      const min = hasMin ? Number(recipeEra.min) : -Infinity;
+      const max = hasMax ? Number(recipeEra.max) : Infinity;
+      if (hasMin && !Number.isFinite(min)) return false;
+      if (hasMax && !Number.isFinite(max)) return false;
+      return userNum >= min && userNum <= max;
+    }
+
+    // Numeric era (2006 or '2006'): match when userEra >= recipeEra
+    const recipeStr = String(recipeEra).trim().toLowerCase();
+    const recipeNum = Number(recipeStr);
+    if (Number.isFinite(recipeNum)) {
+      if (!Number.isFinite(userNum)) return false;
+      return userNum >= recipeNum;
+    }
+
+    // String ERAS key fallback (e.g. 'century_19')
+    return String(rawUserEra || '').trim().toLowerCase() === recipeStr;
+  }
+
+  // Evaluate every SecretRecipe UNCONDITIONALLY against the current profile inputs.
+  // Returns the first recipe whose conditions match and passes dropChance, or null.
+  // Accepts optional `recipesOverride` array for unit testing.
+  evaluateSecretRecipes(inputs = {}, recipesOverride = null) {
+    const norm = s => String(s ?? '').trim().toLowerCase();
     const iname = norm(inputs.name);
-    const iage = String(inputs.age || '').trim();
+    const iage = String(inputs.age ?? '').trim();
     const irole = norm(inputs.roleKey || inputs.roleCustom);
     const ihobby = norm(inputs.hobbies);
 
@@ -117,55 +183,100 @@ export class GachaModel {
       }
     }
 
-    for (const recipe of SECRET_RECIPES) {
+    const recipes = Array.isArray(recipesOverride) ? recipesOverride : SECRET_RECIPES;
+    const userUniverse = norm(inputs.universe) || 'historical';
+    const userGender = norm(inputs.tgender ?? inputs.gender) || 'any';
+    const userEth = GachaModel.normalizeGeoOrEth(inputs.ethnicityCustom || inputs.ethnicity);
+    const userCountry = GachaModel.normalizeGeoOrEth(inputs.country);
+    const userReligion = norm(inputs.religion) || 'any';
+    const userSkinHex = GachaModel.normalizeColorToHex(inputs.skinTone ?? inputs.skin);
+
+    console.log('[SecretRecipe] Checking...', {
+      count: recipes.length,
+      universe: userUniverse,
+      gender: userGender,
+      ethnicity: userEth,
+      country: userCountry,
+      religion: userReligion,
+      skinTone: userSkinHex,
+      era: inputs.selectedMinYear ?? inputs.eraYear ?? inputs.year ?? inputs.era
+    });
+
+    for (const recipe of recipes) {
+      if (!recipe || typeof recipe !== 'object') continue;
       const c = recipe.conditions || {};
-      if (c.universe && c.universe !== 'any' && norm(inputs.universe) !== c.universe) continue;
-      if (c.gender && c.gender !== 'any' && norm(inputs.gender) !== c.gender) continue;
-      if (c.ethnicity && c.ethnicity !== 'any' && norm(inputs.ethnicity) !== c.ethnicity) continue;
-      if (c.skinTone && c.skinTone !== 'any' && norm(inputs.skin) !== c.skinTone) continue;
-      if (c.era && c.era !== 'any' && String(inputs.era) !== c.era) continue;
 
-      // Drop-chance gate: Math.random() < dropChance.
-      if (recipe.dropChance != null && Math.random() >= recipe.dropChance) continue;
+      const rUniverse = norm(c.universe || 'any');
+      const rGender = norm(c.gender || 'any');
+      const rEth = GachaModel.normalizeGeoOrEth(c.ethnicity || 'any');
+      const rCountry = GachaModel.normalizeGeoOrEth(c.country || 'any');
+      const rReligion = norm(c.religion || 'any');
+      const rSkin = GachaModel.normalizeColorToHex(c.skinTone || 'any');
 
+      if (rUniverse !== 'any' && userUniverse !== rUniverse) continue;
+      if (rGender !== 'any' && userGender !== rGender) continue;
+      if (rEth !== 'any' && userEth !== rEth) continue;
+      if (rCountry !== 'any' && userCountry !== rCountry) continue;
+      if (rReligion !== 'any' && userReligion !== rReligion) continue;
+      if (rSkin !== 'any' && userSkinHex !== rSkin) continue;
+      if (!GachaModel.matchesEraCondition(c.era, inputs)) continue;
+
+      // Drop-chance probability: 0..1 (values > 1 treated as percentages / 100).
+      if (recipe.dropChance !== undefined && recipe.dropChance !== null) {
+        let chance = Number(recipe.dropChance);
+        if (Number.isFinite(chance)) {
+          if (chance > 1) chance = chance / 100;
+          chance = Math.max(0, Math.min(1, chance));
+          if (Math.random() >= chance) continue;
+        }
+      }
+
+      console.log(`[SecretRecipe] MATCHED: ${recipe.id}`);
       return recipe;
     }
     return null;
   }
 
-  // Build a fully-formed card object from a SecretRecipe so it can be dropped
-  // into the normal pool / wheel / multi-pull pipeline unchanged.
+  // Build a fully-formed Mythic / Limit card object from a SecretRecipe so it can
+  // be dropped into the normal pool / wheel / CardView / StoryController pipeline.
   buildSecretCard(recipe, inputs = {}) {
+    const conds = recipe.conditions || {};
+    const imgPath = recipe.customImage || null;
+    const rawTitle = recipe.title || recipe.name;
+    const intro = recipe.customIntro || rawTitle || '';
     return {
       id: recipe.id,
-      title: recipe.name,
+      pageid: recipe.id,
+      char_key: recipe.id,
       name: recipe.name,
+      title: rawTitle,
+      rarity: 'MYTHIC',
+      tier: 'myth',
       birth: null,
       death: null,
-      countryId: 'any',
-      era: (inputs.era && String(inputs.era)) || 'century_21',
-      desc: recipe.customIntro || recipe.title,
-      summary: recipe.customIntro || recipe.title,
-      summaryVi: recipe.customIntro || recipe.title,
-      summaryEn: recipe.customIntro || recipe.title,
-      img: recipe.customImage || null,
-      url: null,
-      urlVi: null,
-      gender: null,
-      source: 'secret',
-      universe: (recipe.conditions && recipe.conditions.universe) || inputs.universe || 'historical',
-      ev: null,
-      text: (recipe.name + ' ' + (recipe.customIntro || '')).toLowerCase(),
-      tier: 'myth',
-      score: 100,
-      pageid: recipe.id,
-      isSecretRecipe: true,
-      customImage: recipe.customImage || null,
+      countryId: conds.country && conds.country !== 'any' ? conds.country : 'any',
+      era: (inputs.era != null ? String(inputs.era) : 'century_21'),
+      desc: intro,
+      summary: intro,
+      summaryVi: intro,
+      summaryEn: intro,
+      img: imgPath,
+      customImage: imgPath,
       customAudio: recipe.customAudio || null,
       customIntro: recipe.customIntro || null,
       goalObjective: recipe.goalObjective || null,
-      miniGames: Array.isArray(recipe.miniGames) ? recipe.miniGames : [],
-      rarity: 'MYTHIC'
+      miniGames: Array.isArray(recipe.miniGames) ? [...recipe.miniGames] : [],
+      isSecretRecipe: true,
+      isLimitCard: true,
+      score: 100,
+      url: null,
+      urlVi: null,
+      gender: conds.gender && conds.gender !== 'any' ? conds.gender : null,
+      source: 'secret',
+      universe: (conds.universe && conds.universe !== 'any') ? conds.universe : (inputs.universe || 'multiverse'),
+      ev: null,
+      targetRole: rawTitle,
+      text: `${recipe.name || ''} ${rawTitle || ''} ${intro}`.toLowerCase()
     };
   }
 

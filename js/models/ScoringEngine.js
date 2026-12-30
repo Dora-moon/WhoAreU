@@ -346,17 +346,74 @@ export function scoreCandidatesBatch(candidates, userInputs) {
 }
 
 /**
- * Filter and sort candidates by score (highest first)
+ * Filter and sort candidates by score (highest first).
+ * Smart Relaxation: if fewer than `minSurvivors` (default 25) unseen
+ * characters pass strict filtering, backfill the remaining slots with the
+ * highest partial-score unseen characters from the broader candidate/DB pool
+ * instead of falling back to the small static OFFLINE pool.
+ *
+ * @param {Array} candidates - Primary candidate array
+ * @param {Object} userInputs - Filter inputs
+ * @param {number} [minSurvivors=25] - Minimum unseen candidates before smart backfill
+ * @param {Object} [options={}] - Optional { excludeKeys: Set|Array, backfillPool: Array }
  */
-export function filterAndRankCandidates(candidates, userInputs, minSurvivors = 10) {
-  const scored = scoreCandidatesBatch(candidates, userInputs);
-  const passing = scored.filter(c => c._eval?.pass && c._eval.score >= 30);
-
-  // If too few pass with strict cutoff, relax to 30%
-  if (passing.length < minSurvivors) {
-    const relaxed = scored.filter(c => c._eval && c._eval.score >= 30);
-    return relaxed.sort((a, b) => (b._eval?.score || 0) - (a._eval?.score || 0));
+export function filterAndRankCandidates(candidates, userInputs, minSurvivors = 25, options = {}) {
+  const excludeSet = new Set();
+  if (options && options.excludeKeys) {
+    for (const k of options.excludeKeys) {
+      if (k != null) excludeSet.add(String(k));
+    }
   }
 
-  return passing.sort((a, b) => (b._eval?.score || 0) - (a._eval?.score || 0));
+  const getKey = c => c && (c.char_key ?? c.pageid ?? c.title ?? c.name);
+  const isUnseen = c => {
+    const k = getKey(c);
+    if (k == null) return false;
+    return !excludeSet.has(String(k));
+  };
+
+  const primaryList = Array.isArray(candidates) ? candidates : [];
+  const scored = scoreCandidatesBatch(primaryList, userInputs);
+  const passing = scored
+    .filter(c => c._eval?.pass && c._eval.score >= 30 && isUnseen(c))
+    .sort((a, b) => (b._eval?.score || 0) - (a._eval?.score || 0));
+
+  if (passing.length >= minSurvivors) {
+    return passing;
+  }
+
+  // Smart relaxation backfill from remaining primary pool + optional broader DB pool.
+  const usedKeys = new Set(passing.map(c => String(getKey(c))));
+  const result = [...passing];
+
+  const backfillCandidates = [];
+  for (const c of scored) {
+    const k = getKey(c);
+    if (k != null && !usedKeys.has(String(k)) && isUnseen(c)) {
+      backfillCandidates.push(c);
+    }
+  }
+
+  if (options && Array.isArray(options.backfillPool) && options.backfillPool.length) {
+    const extraScored = scoreCandidatesBatch(options.backfillPool, userInputs);
+    for (const c of extraScored) {
+      const k = getKey(c);
+      if (k != null && !usedKeys.has(String(k)) && isUnseen(c)) {
+        backfillCandidates.push(c);
+      }
+    }
+  }
+
+  // Sort backfill by partial match score (even below strict cutoff) descending.
+  backfillCandidates.sort((a, b) => (b._eval?.score || b.score || 0) - (a._eval?.score || a.score || 0));
+
+  for (const c of backfillCandidates) {
+    if (result.length >= minSurvivors) break;
+    const k = String(getKey(c));
+    if (usedKeys.has(k)) continue;
+    usedKeys.add(k);
+    result.push(c);
+  }
+
+  return result.sort((a, b) => (b._eval?.score || 0) - (a._eval?.score || 0));
 }

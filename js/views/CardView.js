@@ -55,6 +55,10 @@ export class CardView {
     // Image cache for Canvas
     this.imgCache = new Map();
 
+    // Active custom audio element for Mythic / Limit cards
+    this._activeCustomAudio = null;
+    this._audioToggleBtn = null;
+
     // Confetti state
     this.cf = {
       cv: this.$('#confetti'),
@@ -99,21 +103,111 @@ export class CardView {
       .toUpperCase();
   }
 
+  _stopCustomAudio() {
+    if (this._activeCustomAudio) {
+      try {
+        this._activeCustomAudio.pause();
+        this._activeCustomAudio.currentTime = 0;
+      } catch (_) {}
+      this._activeCustomAudio = null;
+    }
+    if (this._audioToggleBtn) {
+      this._audioToggleBtn.remove();
+      this._audioToggleBtn = null;
+    }
+  }
+
+  _isSafeCustomImgUrl(url) {
+    if (!url) return false;
+    const s = String(url).trim();
+    return /^(\.\/|\/assets\/|https:\/\/|http:\/\/)/i.test(s);
+  }
+
+  _playCustomAudio(audioUrl, isVi = false) {
+    this._stopCustomAudio();
+    if (!audioUrl || typeof Audio === 'undefined') return;
+    if (!this._isSafeCustomImgUrl(audioUrl)) return;
+
+    try {
+      const audio = new Audio(audioUrl);
+      audio.loop = false;
+      audio.volume = 0.7;
+      this._activeCustomAudio = audio;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn ghost custom-audio-toggle';
+      btn.style.marginLeft = '8px';
+      btn.textContent = isVi ? '🔇 Tắt nhạc' : '🔇 Stop Audio';
+      btn.onclick = () => {
+        if (!this._activeCustomAudio) return;
+        if (this._activeCustomAudio.paused) {
+          this._activeCustomAudio.play().catch(() => {});
+          btn.textContent = isVi ? '🔇 Tắt nhạc' : '🔇 Stop Audio';
+        } else {
+          this._activeCustomAudio.pause();
+          btn.textContent = isVi ? '🔊 Phát nhạc' : '🔊 Play Audio';
+        }
+      };
+
+      audio.addEventListener('ended', () => {
+        btn.textContent = isVi ? '🔊 Phát lại' : '🔊 Replay Audio';
+      });
+
+      const acts = this.btnWeave ? this.btnWeave.parentElement : null;
+      if (acts) {
+        acts.appendChild(btn);
+        this._audioToggleBtn = btn;
+      }
+
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          btn.textContent = isVi ? '🔊 Phát nhạc' : '🔊 Play Audio';
+        });
+      }
+    } catch (_) {}
+  }
+
   getCardBackground(card) {
-    const hh = this.hueOf(card.name);
+    const hh = this.hueOf(card.name || 'Limit');
     const grad = `linear-gradient(135deg, hsl(${hh}, 65%, 42%), hsl(${(hh + 50) % 360}, 65%, 24%))`;
-    return card.img
-      ? `url("${card.img.replace(/"/g, '%22')}") center top / cover no-repeat, ${grad}`
+    const imgSrc = card.customImage || card.img;
+    return imgSrc && this._isSafeCustomImgUrl(imgSrc)
+      ? `url("${String(imgSrc).replace(/"/g, '%22')}") center top / cover no-repeat, ${grad}`
       : grad;
   }
 
   showResultCard(card, profileModel) {
     if (!card) return;
+    this._stopCustomAudio();
+
     const t = k => profileModel.t(k);
     const L = profileModel.lang;
+    const isVi = L === 'vi';
+    const isLimit = Boolean(card.isLimitCard || card.isSecretRecipe || card.tier === 'myth' || String(card.rarity || '').toUpperCase() === 'MYTHIC');
 
-    this.rcard.className = 'rcard gacha-card dossier-card t-' + (card.tier || 'common');
-    this.rBan.textContent = `${t('r_' + card.tier)} · ${card.score}%`;
+    // Normalize customImage onto card.img safely
+    if (card.customImage && this._isSafeCustomImgUrl(card.customImage)) {
+      card.img = card.customImage;
+    }
+
+    const tierClass = isLimit ? 'myth' : (card.tier || 'common');
+    const rawTierLabel = t('r_' + tierClass);
+    const tierLabel = isLimit
+      ? 'LIMIT · MYTHIC'
+      : (rawTierLabel && rawTierLabel !== 'r_' + tierClass ? rawTierLabel : tierClass.toUpperCase());
+
+    this.rcard.className = `rcard gacha-card dossier-card t-${tierClass}` + (isLimit ? ' is-limit-card' : '');
+    this.rBan.replaceChildren();
+    if (isLimit) {
+      const badge = document.createElement('span');
+      badge.className = 'limit-mythic-badge';
+      badge.textContent = '★ LIMIT / MYTHIC';
+      badge.style.cssText = 'display:inline-block;padding:2px 8px;margin-right:8px;border-radius:999px;background:linear-gradient(90deg,#ff007f,#ffd700);color:#111;font-weight:900;letter-spacing:0.06em;';
+      this.rBan.appendChild(badge);
+    }
+    this.rBan.appendChild(document.createTextNode(`${tierLabel} · ${card.score ?? 100}%`));
 
     this.rImg.style.background = this.getCardBackground(card);
     this.renderCardImage(this.rImg, card);
@@ -122,30 +216,32 @@ export class CardView {
     const countryLabel = card.countryId && card.countryId !== 'any'
       ? profileModel.getCountryLabel(card.countryId, L)
       : t('unknownC');
-    const years = `${card.birth} – ${card.death || t('present')}`;
+    const years = isLimit && card.birth == null
+      ? (isVi ? 'GIỚI HẠN · BÍ MẬT' : 'LIMITED · SECRET')
+      : `${card.birth != null ? card.birth : '?'} – ${card.death || t('present')}`;
     this.rMeta.textContent = `${years} · ${countryLabel}`;
-    this.rDesc.textContent = card.desc;
+    this.rDesc.textContent = card.customIntro || card.desc || '';
 
     // Build or obtain structured Wikipedia Dossier
     const dossier = card.dossier || (window.__APP__ && window.__APP__.wikipediaModel
       ? window.__APP__.wikipediaModel.buildDossier(card, L, profileModel)
       : {
-          fullName: card.name,
-          targetRole: card.targetRole || 'Huyền Thoại Lịch Sử',
+          fullName: card.title || card.name,
+          targetRole: card.targetRole || (isLimit ? 'Mythic / Limit Entity' : 'Huyền Thoại Lịch Sử'),
           userRole: profileModel ? profileModel.getRoleLabel() : '',
           lifespan: years,
           originAndEthnicity: countryLabel,
           religion: card.religion || 'Vô thần / Triết học',
-          claimToFame: card.desc
+          claimToFame: card.goalObjective || card.customIntro || card.desc || ''
         });
 
     // Sleek Cartoon Dossier Badge replacing raw wall of text
     this.rSum.className = 'rsum cartoon-dossier-wrap';
-    this.rSum.replaceChildren(this.renderDossierBadge(dossier, card.tier, t, profileModel, card));
+    this.rSum.replaceChildren(this.renderDossierBadge(dossier, tierClass, t, profileModel, card));
 
     // Big score
     this.rScore.replaceChildren(
-      document.createTextNode(String(card.score) + '%'),
+      document.createTextNode(String(card.score ?? 100) + '%'),
       (() => {
         const sm = document.createElement('small');
         sm.textContent = t('sim');
@@ -159,7 +255,7 @@ export class CardView {
       : ['year', 'country', 'gender', 'trait', 'fame'];
     this.rBars.replaceChildren(
       ...barKeys.map(k => {
-        const val = Math.round((card.parts && card.parts[k] ? card.parts[k] : 0) * 100);
+        const val = isLimit ? 100 : Math.round((card.parts && card.parts[k] ? card.parts[k] : 0) * 100);
         const barRow = document.createElement('div');
         barRow.className = 'bar';
 
@@ -181,15 +277,28 @@ export class CardView {
     );
 
     const wikiUrl = L === 'vi' && card.urlVi ? card.urlVi : card.url;
-    this.rLink.href = wikiUrl;
-    this.rLink.textContent = t('readWiki') + ' ↗';
-    this.rSrc.textContent = card.source === 'wiki' ? t('srcWiki') : t('srcOff');
+    if (wikiUrl) {
+      this.rLink.href = wikiUrl;
+      this.rLink.hidden = false;
+      this.rLink.textContent = t('readWiki') + ' ↗';
+    } else {
+      this.rLink.removeAttribute('href');
+      this.rLink.hidden = true;
+    }
+    this.rSrc.textContent = isLimit
+      ? '★ LIMIT / MYTHIC'
+      : (card.source === 'wiki' ? t('srcWiki') : t('srcOff'));
+
+    if (card.customAudio) {
+      this._playCustomAudio(card.customAudio, isVi);
+    }
 
     this.resultSection.hidden = false;
     this.resultSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   hideResultCard() {
+    this._stopCustomAudio();
     this.resultSection.hidden = true;
   }
 
@@ -206,7 +315,10 @@ export class CardView {
 
     const stamp = document.createElement('span');
     stamp.className = 'dossier-stamp';
-    stamp.textContent = t ? t('r_' + (tier || 'common')) : (tier || 'common');
+    const rawStamp = t ? t('r_' + (tier || 'common')) : (tier || 'common');
+    stamp.textContent = (tier === 'myth' || (card && (card.isLimitCard || card.isSecretRecipe)))
+      ? '★ LIMIT / MYTHIC'
+      : (rawStamp && rawStamp !== 'r_' + tier ? rawStamp : String(tier || 'common').toUpperCase());
 
     head.append(pill, stamp);
 
@@ -511,6 +623,9 @@ export class CardView {
   renderCardImage(container, card) {
     if (!container || !card) return;
     container.replaceChildren();
+    const imgSrc = (card.customImage && this._isSafeCustomImgUrl(card.customImage))
+      ? card.customImage
+      : card.img;
 
     const placeImg = (src) => {
       const imTag = document.createElement('img');
@@ -522,16 +637,18 @@ export class CardView {
       imTag.style.objectFit = 'cover';
       imTag.style.borderRadius = 'inherit';
       imTag.onerror = async () => {
-        await this.rescueImage(imTag, card);
-        if (imTag.complete && imTag.naturalWidth > 0) return;
+        if (!card.isSecretRecipe && !card.isLimitCard) {
+          await this.rescueImage(imTag, card);
+          if (imTag.complete && imTag.naturalWidth > 0) return;
+        }
         imTag.remove();
-        container.textContent = this.initials(card.name);
+        container.textContent = this.initials(card.name || 'L');
       };
       container.append(imTag);
     };
 
-    if (card.img) {
-      placeImg(card.img);
+    if (imgSrc) {
+      placeImg(imgSrc);
       return;
     }
 
@@ -774,10 +891,11 @@ export class CardView {
     const g = cv.getContext('2d');
 
     const tierCols = {
+      myth: ['#ff007f', '#ffd700'],
       rare: ['#ffd700', '#eb4b4b'],
       mid: ['#d32ce6', '#8847ff'],
       common: ['#4b69ff', '#8e9aa8']
-    }[card.tier || 'common'];
+    }[card.tier || 'common'] || ['#4b69ff', '#8e9aa8'];
 
     // Deep cosmic background
     const bg = g.createLinearGradient(0, 0, Wd, H);
@@ -1191,7 +1309,7 @@ export class CardView {
         bName.textContent = card.name;
 
         const spMeta = document.createElement('span');
-        const star = card.tier === 'rare' ? '★★★ (Covert)' : card.tier === 'mid' ? '★★ (Classified)' : '★ (Mil-Spec)';
+        const star = card.tier === 'myth' ? '★ LIMIT / MYTHIC' : card.tier === 'rare' ? '★★★ (Covert)' : card.tier === 'mid' ? '★★ (Classified)' : '★ (Mil-Spec)';
         spMeta.textContent = `${star} · ${card.score}%`;
 
         textBox.append(bName, spMeta);

@@ -1,7 +1,7 @@
 # PROJECT_STATE.md — WhoAreU (Live Wikipedia Gacha)
 
 Persistent AI handoff file. Update at the end of **every** task: list modified file paths and current status.
-Last updated: 2026-11-13 (Persistent Character Pool — `api/character-pool.js` + DB hydration & background harvesting)
+Last updated: 2026-12-30 (Anti-Repetition, Rotating Multi-Source Crawler, Smart Relaxation & Custom Limit/Mythic Recipe System)
 
 ---
 
@@ -512,6 +512,71 @@ In production, `POST /api/save-card` from `InventoryModel.js` was returning HTTP
 - `WORLD_COUNTRIES` data integrity test → 198 entries, all fields valid, 0 errors
 - `CRX` regex construction test → 198 entries, all valid RegExp, 0 empty regexes
 - Accent-insensitive matching test → `"viet"` matches `"Việt Nam"` ✓
+
+---
+
+## Anti-Repetition, Multi-Source Discovery & Custom Limit/Mythic Recipe System (2026-12-30)
+
+**Part 1 — Anti-Repetition, DB-First Pool & Deep Multi-Source Discovery:**
+- **`api/_db.js`**:
+  - Exported `sanitizeDiscoveredChar` with strict column limits & coercion across every column (`undefined`/`NaN`/oversized strings -> safe values, `era_year` -> integer or null).
+  - Updated `upsertDiscoveredCharacters` to detect pre-existing `char_key`s and return `{ success: true, inserted, updated, total, upserted, errors }`, preserving existing `img_url`, `country`, `bio_vi`, `bio_en` via `COALESCE(NULLIF(..., ''), ...)`.
+  - Updated `queryDiscoveredCharacters` to support `excludeKeys` up to 100, skip restrictive filters for `'any'` / `'multiverse'`, and prioritize non-null `img_url` before randomizing.
+- **`api/character-pool.js`**:
+  - `GET /api/character-pool` accepts `excludeKeys` (up to 100 comma-separated keys).
+  - `POST /api/character-pool` runs `makeCharKey` (Unicode-safe) and filters out non-person titles via `isPersonTitle`, returning `{ success, inserted, updated, total, upserted, accepted, errors }`.
+- **`js/models/MultiSourceCrawler.js`** (NEW):
+  - Persists rotating cursor in `localStorage` (`'wg_crawler_cursor_v1'`).
+  - Source A: 44 deep Wikipedia categories (EN & VI historical + fictional) with randomized `cmstartsortkeyprefix` (`A–Z`).
+  - Source B: Wikipedia Outlinks (`generator=links`, `gplnamespace=0&gpllimit=40`) seeded from `_prefetchPool`.
+  - Source C: 22 Fandom wikis (`genshin-impact`, `honkai-star-rail`, `zenless-zone-zero`, `wutheringwaves`, `leagueoflegends`, `valorant`, `naruto`, `onepiece`, `dragonball`, `bleach`, `attackontitan`, `jujutsu-kaisen`, `kimetsu-no-yaiba`, `marvel`, `dc`, `starwars`, `harrypotter`, `lotr`, `witcher`, `finalfantasy`, `zelda`, `sonic`) with randomized `gapfrom` (`A–Z`).
+  - Source D: Jikan / MyAnimeList API (`https://api.jikan.moe/v4/top/characters?page=1..50&limit=25`) for `fictional`/`multiverse` modes.
+  - Rate-limit safe: max 3 staggered requests per cycle (`250ms` apart), respects `_rateLimitedUntil`.
+- **`js/models/WikipediaModel.js`**:
+  - Added persistent `_knownDbKeys` (`Set`, `localStorage` key `'wg_known_db_keys_v1'`), hydrated from `GET /api/character-pool` and `_prefetchPool`.
+  - Expanded `_recentPulledIds` exclusion window to **60** keys (persisted in `localStorage` `'wg_pulled_ids'`).
+  - Sends `excludeKeys` on `GET /api/character-pool`.
+  - Added `_drawnCardsSinceReplenish`: when `>= 20` cards drawn (or unseen matching cards `< 30`), resets to `0` and runs background harvest targeting `NEW_BATCH_TARGET = 12` brand-new characters via `MultiSourceCrawler`, filtering out `_knownDbKeys` BEFORE `POST /api/character-pool`, appending to `_prefetchPool`, and logging `[CharacterPool] Synced:`.
+- **`js/models/ScoringEngine.js`**:
+  - Updated `filterAndRankCandidates` (`minSurvivors = 25`) with smart relaxation backfill from the broader candidate/DB pool while excluding seen keys.
+
+**Part 2 — Complete Custom Limit / Mythic Recipe System:**
+- **`js/data/SecretRecipes.js`**: Updated `RECIPE_TEMPLATE_GUIDE` covering all fields (`country`, `religion`, `skinTone` Hex/RGB, `era` number/range, `dropChance`, `customImage`, `customAudio`, `customIntro`, `goalObjective`, `miniGames`).
+- **`js/models/GachaModel.js`**:
+  - Unconditional `evaluateSecretRecipes(inputs)` supporting `universe`, `gender`, `ethnicity`, `country`, `religion`, `skinTone`, `era`.
+  - Added `normalizeColorToHex` (RGB/RGBA/`#rgb`/`#rrggbb` -> lowercase `#rrggbb`), `normalizeGeoOrEth` (`vietnam`/`vietnamese`/`vn`/`việt nam`/`kinh` aliasing), `matchesEraCondition` (numeric `userEra >= recipeEra` and `{ min, max }` range objects), and `dropChance` (`0..1` or percentage `> 1` divided by 100).
+  - Logs `[SecretRecipe] Checking...` and `[SecretRecipe] MATCHED: <id>`.
+  - `buildSecretCard` emits full shape (`id`, `name`, `title`, `rarity: 'MYTHIC'`, `tier: 'myth'`, `img`, `customImage`, `customAudio`, `customIntro`, `goalObjective`, `miniGames`, `isSecretRecipe: true`, `isLimitCard: true`, `score: 100`).
+- **`js/controllers/GachaController.js`**: Evaluates `SECRET_RECIPES` unconditionally on every 1X spin BEFORE normal rarity/pool selection; injects matched Limit/Mythic card directly at `WIN_INDEX`.
+- **`js/views/CardView.js` & `js/views/StoryView.js`**: Safe `customImage` rendering (`./`, `/assets/`, `https://`), distinct `LIMIT / MYTHIC` badge, `customAudio` auto-play with Mute/Stop toggle and `.catch()` autoplay-block guard, safe null-birth display, and `myth` tier support in `drawHolo` / `showMultiPullModal`.
+- **`js/controllers/StoryController.js`**: Honors `card.miniGames` order on Secret/Mythic/Limit cards and preserves custom card fields in inventory entries.
+- **`js/controllers/AppController.js`, `index.html`, `css/components.css`**: Added **"Recipes / Limit Cards"** section inside `#adminPoolDlg` with **"Force Test Pull"** preview buttons for Admin Mode (`datmtp12345`).
+
+**Verification (`node verify_all_fixes.mjs`):**
+- **22 passed, 0 failed** (`ALL TESTS PASSED!`)
+  - All 12 `node --check` syntax checks passed (`api/_db.js`, `api/character-pool.js`, `js/models/WikipediaModel.js`, `js/models/MultiSourceCrawler.js`, `js/models/ScoringEngine.js`, `js/models/GachaModel.js`, `js/controllers/GachaController.js`, `js/data/SecretRecipes.js`, `js/views/CardView.js`, `js/views/StoryView.js`, `js/controllers/StoryController.js`, `js/controllers/AppController.js`).
+  - `sanitizeDiscoveredChar`, duplicate `upsertDiscoveredCharacters` (`inserted: 0` on 2nd batch, non-null COALESCE preservation), `GET /api/character-pool?excludeKeys=...` & non-person POST filtering passed.
+  - 40 consecutive draws (4×10X): zero overlap, `_recentPulledIds` persisted (window=60), replenishment triggered at draw 20 & 40 targeting 12 new chars with zero known-key leaks, `_crawlerCursor` rotated across sources/categories/wikis.
+  - `ScoringEngine` smart relaxation backfilled to 25 unseen candidates.
+  - `evaluateSecretRecipes` matched Hex `#3b2417` vs `rgb(59, 36, 23)`, VN aliases, `era: 2006` (accepted `2020`/`2006`, rejected `1990`), `{ min, max }` ranges, and `dropChance > 1`.
+  - `buildSecretCard` full Limit/Mythic card shape and `StoryController` `miniGames` order preservation passed.
+
+**Modified / created files:**
+- `api/_db.js`
+- `api/character-pool.js`
+- `js/models/MultiSourceCrawler.js` (NEW)
+- `js/models/WikipediaModel.js`
+- `js/models/ScoringEngine.js`
+- `js/data/SecretRecipes.js`
+- `js/models/GachaModel.js`
+- `js/controllers/GachaController.js`
+- `js/views/CardView.js`
+- `js/views/StoryView.js`
+- `js/controllers/StoryController.js`
+- `js/controllers/AppController.js`
+- `index.html`
+- `css/components.css`
+- `verify_all_fixes.mjs` (NEW)
 
 ---
 

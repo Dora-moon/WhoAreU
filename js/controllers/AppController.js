@@ -9,6 +9,7 @@ import { WikipediaModel } from '../models/WikipediaModel.js';
 import { GachaModel } from '../models/GachaModel.js';
 import { StoryModel, DEF_MODELS } from '../models/StoryModel.js';
 import { InventoryModel } from '../models/InventoryModel.js';
+import { SECRET_RECIPES } from '../data/SecretRecipes.js';
 
 import { ProfileView } from '../views/ProfileView.js';
 import { RouletteView } from '../views/RouletteView.js';
@@ -374,12 +375,69 @@ export class AppController {
     const adminDlg = this.$('#adminPoolDlg');
     const adminStats = this.$('#adminPoolStats');
     const adminList = this.$('#adminPoolList');
+    const adminRecipes = this.$('#adminRecipeList');
     if (!adminDlg) return;
 
     const cards = this.gachaController && this.gachaController.lastPool ? this.gachaController.lastPool : this.wikipediaModel.offlinePool(500, 2026);
     if (adminStats) {
-      adminStats.textContent = `Character Pool Count: ${cards.length} entities | Active Universe: ${this.userProfileModel.fields.universe || 'historical'}`;
+      adminStats.textContent = `Character Pool Count: ${cards.length} entities | Active Universe: ${this.userProfileModel.fields.universe || 'historical'} | Recipes: ${SECRET_RECIPES.length}`;
     }
+
+    // Render Recipes / Limit Cards tester section
+    let recipeContainer = adminRecipes;
+    if (!recipeContainer) {
+      const body = this.$('#adminPoolBody');
+      if (body && adminList) {
+        const heading = document.createElement('h3');
+        heading.className = 'admin-section-title';
+        heading.textContent = '★ Recipes / Limit Cards';
+        recipeContainer = document.createElement('div');
+        recipeContainer.id = 'adminRecipeList';
+        recipeContainer.className = 'admin-recipe-list';
+        body.insertBefore(heading, adminList);
+        body.insertBefore(recipeContainer, adminList);
+        const poolHeading = document.createElement('h3');
+        poolHeading.className = 'admin-section-title';
+        poolHeading.textContent = 'Character Pool';
+        body.insertBefore(poolHeading, adminList);
+      }
+    }
+
+    if (recipeContainer) {
+      recipeContainer.replaceChildren(...SECRET_RECIPES.map(recipe => {
+        const item = document.createElement('div');
+        item.className = 'dossier-item admin-recipe-card';
+
+        const titleEl = document.createElement('strong');
+        titleEl.textContent = `★ ${recipe.name} (${recipe.rarity || 'MYTHIC'})`;
+
+        const idEl = document.createElement('div');
+        idEl.className = 'admin-recipe-meta';
+        const chanceNum = Number(recipe.dropChance);
+        const chanceLabel = Number.isFinite(chanceNum)
+          ? (chanceNum > 1 ? `${chanceNum}%` : `${Math.round(chanceNum * 1000) / 10}%`)
+          : '100%';
+        idEl.textContent = `ID: ${recipe.id} · Drop: ${chanceLabel}`;
+
+        const condEl = document.createElement('div');
+        condEl.className = 'admin-recipe-conds';
+        condEl.textContent = `Conditions: ${JSON.stringify(recipe.conditions || {})}`;
+
+        const gamesEl = document.createElement('div');
+        gamesEl.className = 'admin-recipe-meta';
+        gamesEl.textContent = `Mini-Games: ${Array.isArray(recipe.miniGames) && recipe.miniGames.length ? recipe.miniGames.join(' → ') : 'default'}`;
+
+        const btnTest = document.createElement('button');
+        btnTest.type = 'button';
+        btnTest.className = 'btn admin-force-pull-btn';
+        btnTest.textContent = '⚡ Force Test Pull';
+        btnTest.onclick = () => this.forceTestRecipe(recipe);
+
+        item.append(titleEl, idEl, condEl, gamesEl, btnTest);
+        return item;
+      }));
+    }
+
     if (adminList) {
       adminList.replaceChildren(...cards.map(c => {
         const item = document.createElement('div');
@@ -391,6 +449,32 @@ export class AppController {
       }));
     }
     if (!adminDlg.open) adminDlg.showModal();
+  }
+
+  forceTestRecipe(recipe) {
+    if (!recipe || !this.gachaModel) return;
+    const adminDlg = this.$('#adminPoolDlg');
+    if (adminDlg && adminDlg.open) {
+      try { adminDlg.close(); } catch (_) { adminDlg.removeAttribute('open'); }
+    }
+
+    const inp = this.userProfileModel.getInputs();
+    const secretCard = this.gachaModel.buildSecretCard(recipe, inp);
+    secretCard.dossier = this.wikipediaModel.buildDossier(secretCard, this.userProfileModel.lang, this.userProfileModel);
+
+    if (this.gachaController) {
+      this.gachaController.currentCard = secretCard;
+      this.gachaController.lastInput = inp;
+    }
+
+    this.storyController.hideStory();
+    this.storyController.setCurrentCard(secretCard, inp);
+    this.cardView.showResultCard(secretCard, this.userProfileModel);
+
+    this.audioView.init();
+    this.audioView.win('myth');
+    this.cardView.confetti(260, ['#ff007f', '#ffd700', '#00f3ff', '#ffffff']);
+    this.cardView.toast(`🛠️ Force Test Pull: ${secretCard.name} (${secretCard.rarity})`);
   }
 
   applyTheme() {

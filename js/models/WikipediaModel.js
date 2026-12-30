@@ -7,6 +7,12 @@
 
 import { COUNTRIES, CRX, ERAS, ETHNICITIES, RELIGIONS, UserProfileModel, HOBBY_SEMANTIC_MAP, hobbyKeywordsFor } from './UserProfileModel.js';
 import { evaluateCandidateMatch, filterAndRankCandidates } from './ScoringEngine.js';
+import { MultiSourceCrawler, CRAWLER_CURSOR_KEY } from './MultiSourceCrawler.js';
+
+export const NEW_BATCH_TARGET = 12;
+export const REPLENISH_DRAW_THRESHOLD = 20;
+export const RECENT_EXCLUSION_WINDOW = 60;
+const KNOWN_DB_KEYS_STORAGE = 'wg_known_db_keys_v1';
 
 export const OFFLINE = [
   // [name, birth, death, countryId, era, ethnicityId, religionId, descEn, descVi, summaryEn, summaryVi, gender, evEn, evVi, targetRoleEn, targetRoleVi]
@@ -542,9 +548,136 @@ export class WikipediaModel {
     // --- Rotating multi-session discovery cache ---
     // Up to 300 characters persisted across sessions in localStorage so the
     // roulette never repeats the same small cast. When sampling 20 cards we
-    // exclude the last 25 pulled IDs to force diversity.
+    // exclude the last 60 pulled IDs to force diversity.
     this._discoveredCache = this._loadDiscoveredCache();
-    this._pulledIds = this._loadPulledIds();
+    this._recentPulledIds = this._loadPulledIds();
+
+    // --- Proportional replenishment ("Draw 20 -> Inject 10-12 New") ---
+    this._drawnCardsSinceReplenish = 0;
+
+    // Rotating Multi-Source Crawler with cursor persisted in localStorage
+    // ('wg_crawler_cursor_v1').
+    this._crawler = new MultiSourceCrawler(this);
+    this._crawlerCursor = this._crawler.cursor;
+    this._harvestCursor = this._crawlerCursor;
+    this._harvestCursorSaveTimer = null;
+
+    // Set of char_keys already persisted in Postgres / prefetchPool / localStorage
+    // so the harvester ONLY POSTs genuinely brand-new characters.
+    this._knownDbKeys = this._loadKnownDbKeys();
+    this._knownDbKeysLoaded = this._knownDbKeys.size > 0;
+    this._harvestInFlight = false;
+  }
+
+  // Backward-compatible aliases
+  get _pulledIds() { return this._recentPulledIds; }
+  set _pulledIds(v) { this._recentPulledIds = Array.isArray(v) ? v : []; }
+  get _cardsDrawnSinceHarvest() { return this._drawnCardsSinceReplenish; }
+  set _cardsDrawnSinceHarvest(v) { this._drawnCardsSinceReplenish = Number(v) || 0; }
+
+  _makeCharKey(nameOrCard) {
+    const raw = typeof nameOrCard === 'object' && nameOrCard !== null
+      ? (nameOrCard.char_key || nameOrCard.title || nameOrCard.name || '')
+      : String(nameOrCard || '');
+    const s = String(raw).trim().toLowerCase();
+    if (!s) return '';
+    const ascii = s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/\s+/g, '_')
+      .replace(/[^a-z0-9_-]/g, '');
+    return (ascii || s.replace(/\s+/g, '_')).slice(0, 220);
+  }
+
+  _loadKnownDbKeys() {
+    try {
+      if (typeof localStorage === 'undefined') return new Set();
+      const raw = localStorage.getItem(KNOWN_DB_KEYS_STORAGE);
+      if (!raw) return new Set();
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? new Set(arr.filter(Boolean).slice(-2000)) : new Set();
+    } catch (e) {
+      return new Set();
+    }
+  }
+
+  _saveKnownDbKeys() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const arr = [...this._knownDbKeys].slice(-2000);
+      localStorage.setItem(KNOWN_DB_KEYS_STORAGE, JSON.stringify(arr));
+    } catch (e) {}
+  }
+
+  _registerKnownDbKeys(cards = []) {
+    if (!Array.isArray(cards) || !cards.length) return;
+    let changed = false;
+    for (const c of cards) {
+      if (!c) continue;
+      const k = this._makeCharKey(c);
+      if (k && !this._knownDbKeys.has(k)) {
+        this._knownDbKeys.add(k);
+        changed = true;
+      }
+    }
+    if (changed) this._saveKnownDbKeys();
+  }
+
+  // --- Persistent crawler cursor (localStorage: 'wg_crawler_cursor_v1') ---
+  _loadHarvestCursor() {
+    return this._crawler ? this._crawler.cursor : {};
+  }
+
+  _saveHarvestCursor() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      localStorage.setItem(CRAWLER_CURSOR_KEY, JSON.stringify(this._crawlerCursor));
+    } catch (e) {}
+  }
+
+  _scheduleHarvestCursorSave() {
+    if (this._harvestCursorSaveTimer) return;
+    this._harvestCursorSaveTimer = setTimeout(() => {
+      this._harvestCursorSaveTimer = null;
+      this._saveHarvestCursor();
+    }, 1500);
+  }
+
+  // --- Proportional replenishment counter ("Draw 20 -> Inject 12 New") ---
+  _recordDrawnCards(count, inputs = {}) {
+    if (!count || count <= 0) return;
+    this._drawnCardsSinceReplenish += count;
+    this._maybeTriggerProportionalHarvest(inputs);
+  }
+
+  _countUnseenInPrefetchPool() {
+    const recentSet = new Set(this._recentPulledIds.map(String));
+    let n = 0;
+    for (const c of this._prefetchPool) {
+      if (!c) continue;
+      const key = String(c.char_key ?? c.pageid ?? this._makeCharKey(c));
+      if (key && !recentSet.has(key)) n++;
+    }
+    return n;
+  }
+
+  _maybeTriggerProportionalHarvest(inputs = {}) {
+    const unseenCount = this._countUnseenInPrefetchPool();
+    const shouldReplenish = this._drawnCardsSinceReplenish >= REPLENISH_DRAW_THRESHOLD || unseenCount < 30;
+    if (!shouldReplenish) return;
+
+    this._drawnCardsSinceReplenish = 0;
+    // Always advance crawler cursor right when replenishment triggers (even offline/in tests)
+    if (this._crawler && typeof fetch === 'undefined') {
+      this._crawler.nextCyclePlan(inputs.universe || 'historical', this._prefetchPool);
+      this._crawlerCursor = this._crawler.cursor;
+      this._harvestCursor = this._crawlerCursor;
+      return;
+    }
+    if (typeof fetch === 'undefined') return;
+    // Fire-and-forget — must never stall the spin animation.
+    this._runBackgroundHarvester(inputs, NEW_BATCH_TARGET).catch(() => {});
   }
 
   _loadDiscoveredCache() {
@@ -615,7 +748,7 @@ export class WikipediaModel {
       const raw = localStorage.getItem('wg_pulled_ids');
       if (!raw) return [];
       const arr = JSON.parse(raw);
-      return Array.isArray(arr) ? arr.slice(-25) : [];
+      return Array.isArray(arr) ? arr.slice(-RECENT_EXCLUSION_WINDOW) : [];
     } catch (e) {
       return [];
     }
@@ -624,17 +757,17 @@ export class WikipediaModel {
   _savePulledIds() {
     try {
       if (typeof localStorage === 'undefined') return;
-      localStorage.setItem('wg_pulled_ids', JSON.stringify(this._pulledIds.slice(-25)));
+      localStorage.setItem('wg_pulled_ids', JSON.stringify(this._recentPulledIds.slice(-RECENT_EXCLUSION_WINDOW)));
     } catch (e) {}
   }
 
   // Merge freshly discovered candidates into the rotating cache (max 300).
   _mergeDiscovered(candidates) {
     if (!Array.isArray(candidates) || !candidates.length) return;
-    const seen = new Set(this._discoveredCache.map(c => c.pageid != null ? c.pageid : c.name));
+    const seen = new Set(this._discoveredCache.map(c => c.char_key ?? c.pageid ?? c.name));
     for (const c of candidates) {
       if (!c) continue;
-      const key = c.pageid != null ? c.pageid : c.name;
+      const key = c.char_key ?? c.pageid ?? c.name;
       if (key == null || seen.has(key)) continue;
       seen.add(key);
       this._discoveredCache.push(c);
@@ -644,22 +777,24 @@ export class WikipediaModel {
       this._discoveredCache = this._discoveredCache.slice(-300);
     }
     this._saveDiscoveredCache();
+    this._registerKnownDbKeys(candidates);
   }
 
-  // Record the IDs that were just pulled so the next 20-card sample excludes them.
-  _recordPulledIds(cards) {
+  // Record the IDs that were just pulled so the next sample excludes them.
+  _recordPulledIds(cards, inputs = {}) {
     if (!Array.isArray(cards)) return;
     for (const c of cards) {
       if (!c) continue;
-      const key = c.pageid != null ? c.pageid : (c.char_key != null ? c.char_key : c.name);
-      if (key == null) continue;
-      this._pulledIds.push(key);
+      const key = c.char_key ?? c.pageid ?? this._makeCharKey(c);
+      if (!key) continue;
+      this._recentPulledIds.push(String(key));
     }
-    // Keep only the last 30 pulled keys so the next 20-card sample is diverse.
-    if (this._pulledIds.length > 30) {
-      this._pulledIds = this._pulledIds.slice(-30);
+    // Keep the last 60 pulled keys so reload/consecutive spins avoid repeats.
+    if (this._recentPulledIds.length > RECENT_EXCLUSION_WINDOW) {
+      this._recentPulledIds = this._recentPulledIds.slice(-RECENT_EXCLUSION_WINDOW);
     }
     this._savePulledIds();
+    this._recordDrawnCards(cards.length, inputs);
   }
 
   // Convert a persistent `discovered_characters` DB row into the card shape the
@@ -713,10 +848,13 @@ export class WikipediaModel {
   async _fetchCharacterPoolFromDB(inputs = {}) {
     if (typeof fetch === 'undefined') return [];
     const q = new URLSearchParams();
-    if (inputs.universe) q.set('universe', inputs.universe);
-    if (inputs.country) q.set('country', inputs.country);
-    if (inputs.gender) q.set('gender', inputs.gender);
+    if (inputs.universe && inputs.universe !== 'any') q.set('universe', inputs.universe);
+    if (inputs.country && inputs.country !== 'any') q.set('country', inputs.country);
+    if (inputs.gender && inputs.gender !== 'any') q.set('gender', inputs.gender);
     q.set('limit', '120');
+    if (this._recentPulledIds && this._recentPulledIds.length) {
+      q.set('excludeKeys', this._recentPulledIds.slice(-RECENT_EXCLUSION_WINDOW).join(','));
+    }
 
     const url = '/api/character-pool?' + q.toString();
     let j;
@@ -729,9 +867,12 @@ export class WikipediaModel {
     }
     if (!j || !Array.isArray(j.characters)) return [];
 
-    return j.characters
+    const cards = j.characters
       .map(row => this._dbRowToCard(row, inputs))
       .filter(Boolean);
+    this._registerKnownDbKeys(cards);
+    this._knownDbKeysLoaded = true;
+    return cards;
   }
 
   // --- Query Cache with 10-min TTL and 100-entry max ---
@@ -834,9 +975,9 @@ export class WikipediaModel {
           }
 
           // Score with the 3-stage hard-constraint + weighted engine (ScoringEngine)
-          // _fetchPoolImpl now returns pre-scored, ranked candidates
           const passing = pool.filter(c => c && c._eval && c._eval.pass && c._eval.score >= 30);
-          this._prefetchPool = passing;
+          this._prefetchPool = passing.length >= 25 ? passing : pool;
+          this._registerKnownDbKeys(this._prefetchPool);
           this._prefetchFilterKey = filterKey;
           if (onStatus) onStatus('ready', this._prefetchPool.length);
           resolve(this._prefetchPool.slice());
@@ -848,95 +989,102 @@ export class WikipediaModel {
     });
   }
 
-  // Non-blocking background harvester. Runs 3-4 randomized Wikipedia + Fandom
-  // requests (gsroffset 0-45) AFTER the pool is hydrated, discovers new
-  // characters, and POSTs them to /api/character-pool so the persistent pool
-  // grows across sessions. Fire-and-forget — errors are logged and swallowed.
-  async _runBackgroundHarvester(inputs = {}) {
-    if (typeof fetch === 'undefined') return;
-    const rnd = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
-    const universe = inputs.universe || 'historical';
-    const selectedMinYear = inputs.eraYear || inputs.year || inputs.era || 1900;
+  // Non-blocking background harvester powered by MultiSourceCrawler.
+  // Filters OUT every character whose char_key is already in `_knownDbKeys`
+  // BEFORE calling POST /api/character-pool so storage ONLY records genuinely
+  // brand-new characters. Targets NEW_BATCH_TARGET = 12 new characters per cycle.
+  async _runBackgroundHarvester(inputs = {}, targetCount = NEW_BATCH_TARGET) {
+    if (typeof fetch === 'undefined') return [];
+    if (this._harvestInFlight) return [];
+    if (this.isRateLimited()) return [];
 
-    const discovered = [];
-    const jobs = [];
+    this._harvestInFlight = true;
+    try {
+      const universe = inputs.universe || 'historical';
+      const batchTarget = Math.max(1, Number(targetCount) || NEW_BATCH_TARGET);
 
-    // 3-4 randomized Wikipedia search queries with gsroffset 0-45
-    const queryCount = 3 + Math.floor(Math.random() * 2); // 3 or 4
-    const queries = ['historical figure', 'famous person', 'biography'];
-    for (let i = 0; i < queryCount; i++) {
-      const q = queries[i % queries.length];
-      const offset = rnd(0, 45);
-      jobs.push(this.wikiSearch(q, offset, 20, 'en.wikipedia.org', selectedMinYear, 2026, false));
-    }
+      // Hydrate _knownDbKeys from _prefetchPool as well
+      this._registerKnownDbKeys(this._prefetchPool);
 
-    // Optionally one Fandom category fetch for fictional universes
-    if (universe === 'fictional' || universe === 'multiverse') {
-      const fandoms = ['genshin-impact.fandom.com', 'naruto.fandom.com', 'onepiece.fandom.com', 'dragonball.fandom.com'];
-      const cats = ['Playable_Characters', 'Characters', 'Characters', 'Characters'];
-      const idx = Math.floor(Math.random() * fandoms.length);
-      jobs.push(this.fetchFandomCategory(fandoms[idx], cats[idx], 20));
-    }
+      // Run one rotating multi-source crawl cycle (max 3 staggered requests, 250ms apart)
+      const discovered = await this._crawler.crawlCycle(universe, this._prefetchPool);
+      this._crawlerCursor = this._crawler.cursor;
+      this._harvestCursor = this._crawlerCursor;
 
-    const results = await Promise.allSettled(jobs);
-    for (const r of results) {
-      if (r.status === 'fulfilled' && Array.isArray(r.value)) {
-        for (const c of r.value) {
-          if (c && c.title) discovered.push(c);
+      if (!discovered.length) return [];
+
+      // Filter strictly to genuinely NEW characters not in _knownDbKeys (and dedup within batch)
+      const batchSeen = new Set();
+      const fresh = [];
+      for (const c of discovered) {
+        if (!c || (!c.title && !c.name)) continue;
+        const charKey = this._makeCharKey(c);
+        if (!charKey) continue;
+        if (this._knownDbKeys.has(charKey) || batchSeen.has(charKey)) continue;
+        batchSeen.add(charKey);
+        c.char_key = charKey;
+        fresh.push(c);
+        if (fresh.length >= batchTarget) break;
+      }
+
+      if (!fresh.length) {
+        console.log('[CharacterPool] Harvester found 0 brand-new characters this cycle (all already in _knownDbKeys).');
+        return [];
+      }
+
+      // Append new characters to _prefetchPool immediately so upcoming spins see them
+      const existingKeys = new Set(this._prefetchPool.map(c => this._makeCharKey(c)));
+      for (const c of fresh) {
+        if (!existingKeys.has(c.char_key)) {
+          const sc = this.score(c, inputs);
+          c.score = sc.total;
+          c.parts = sc.parts;
+          c.tier = sc.tier;
+          this._prefetchPool.push(c);
+          existingKeys.add(c.char_key);
         }
       }
-    }
 
-    if (!discovered.length) return;
+      // POST ONLY genuinely brand-new characters to the persistent pool
+      const payload = fresh.map(c => ({
+        char_key: c.char_key,
+        name: c.name || c.title,
+        enTitle: c.enTitle || c.title,
+        universe: c.universe || universe,
+        country: c.countryId || 'any',
+        gender: c.gender || 'any',
+        ethnicity: c.ethnicity || 'any',
+        religion: c.religion || 'any',
+        eraYear: c.birth != null ? Number(c.birth) : null,
+        targetRole: c.targetRole || null,
+        bioVi: c.summaryVi || c.descVi || null,
+        bioEn: c.summaryEn || c.descEn || c.summary || c.desc || null,
+        imageUrl: c.img || null,
+        source: c.source || 'wiki'
+      }));
 
-    // De-duplicate against what's already in the rotating discovery cache
-    const seen = new Set(this._discoveredCache.map(c => c.pageid != null ? c.pageid : c.name));
-    const fresh = discovered.filter(c => {
-      const k = c.pageid != null ? c.pageid : c.name;
-      return k != null && !seen.has(k);
-    });
-
-    if (!fresh.length) return;
-
-    // POST the newly discovered characters to the persistent pool.
-    const payload = fresh.map(c => ({
-      char_key: String(c.title).toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_-]/g, '').slice(0, 220),
-      name: c.name || c.title,
-      enTitle: c.enTitle || c.title,
-      universe: c.universe || universe,
-      country: c.countryId || 'any',
-      gender: c.gender || 'any',
-      ethnicity: c.ethnicity || 'any',
-      religion: c.religion || 'any',
-      eraYear: c.birth != null ? Number(c.birth) : null,
-      targetRole: c.targetRole || null,
-      bioVi: c.summaryVi || c.descVi || null,
-      bioEn: c.summaryEn || c.descEn || c.summary || c.desc || null,
-      imageUrl: c.img || null,
-      source: c.source || 'wiki'
-    }));
-
-    try {
-      const resp = await fetch('/api/character-pool', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ characters: payload })
-      });
-      if (resp.ok) {
-        const resData = await resp.json().catch(() => ({}));
-        if (resData && resData.upserted) {
-          // Also merge into the local rotating cache so the next spin
-          // benefits without another DB round-trip.
+      try {
+        const resp = await fetch('/api/character-pool', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ characters: payload })
+        });
+        if (resp.ok) {
+          const resData = await resp.json().catch(() => ({}));
+          this._registerKnownDbKeys(fresh);
           this._mergeDiscovered(fresh);
           console.log('[CharacterPool] Synced:', resData);
+        } else {
+          const errText = await resp.text().catch(() => '');
+          console.error('[Harvester] Upload failed:', resp.status, errText);
         }
-      } else {
-        const errText = await resp.text().catch(() => '');
-        console.error('[Harvester] Upload failed:', resp.status, errText);
+      } catch (e) {
+        console.error('[Harvester] Upload error:', e);
       }
-    } catch (e) {
-      console.error('[Harvester] Upload error:', e);
-      // Fire-and-forget — never stall the spin.
+
+      return fresh;
+    } finally {
+      this._harvestInFlight = false;
     }
   }
 
@@ -998,41 +1146,61 @@ export class WikipediaModel {
     // so the roulette can draw from a large, diverse cast across sessions.
     this._mergeDiscovered(pool);
 
-    // Build the sampling pool: live pool first, then cached discovered chars.
-    // Exclude the last 30 pulled keys so the same characters don't return
-    // immediately — forces diversity across consecutive 20-card spins.
-    const pulledSet = new Set(this._pulledIds);
-    const cachedExtra = this._discoveredCache
-      .filter(c => c && !pulledSet.has(c.pageid != null ? c.pageid : (c.char_key != null ? c.char_key : c.name)))
-      .filter(c => !pool.some(p => (p.pageid != null ? p.pageid : (p.char_key != null ? p.char_key : p.name)) === (c.pageid != null ? c.pageid : (c.char_key != null ? c.char_key : c.name))));
+    // Build the sampling pool: prefer unseen candidates (excluding last 60
+    // pulled IDs in `_recentPulledIds`) so consecutive draws don't repeat.
+    const keyOf = c => String(c.char_key ?? c.pageid ?? this._makeCharKey(c));
+    const pulledSet = new Set(this._recentPulledIds.map(String));
 
-    const all = [...pool, ...cachedExtra];
+    const combinedMap = new Map();
+    for (const c of pool) {
+      if (!c) continue;
+      const k = keyOf(c);
+      if (k && !combinedMap.has(k)) combinedMap.set(k, c);
+    }
+    for (const c of this._discoveredCache) {
+      if (!c) continue;
+      const k = keyOf(c);
+      if (k && !combinedMap.has(k)) combinedMap.set(k, c);
+    }
 
-    // Weighted random sampling biased toward higher score
-    const pick = () => {
-      const totalWeight = all.reduce((s, c) => s + Math.max(1, (c.score || 0)), 0);
+    const combined = [...combinedMap.values()];
+    const unseen = combined.filter(c => !pulledSet.has(keyOf(c)));
+    const all = unseen.length >= sampleSize
+      ? unseen
+      : [...unseen, ...combined.filter(c => pulledSet.has(keyOf(c)))];
+
+    // Weighted random sampling biased toward higher score, preferring unseen first
+    const pickFrom = (arr, exclude) => {
+      const avail = arr.filter(c => !exclude.has(keyOf(c)));
+      if (!avail.length) return null;
+      const totalWeight = avail.reduce((s, c) => s + Math.max(1, (c.score || 0)), 0);
       let r = Math.random() * totalWeight;
-      for (const c of all) {
+      for (const c of avail) {
         r -= Math.max(1, (c.score || 0));
         if (r <= 0) return c;
       }
-      return all[all.length - 1];
+      return avail[avail.length - 1];
     };
 
     const chosen = [];
     const used = new Set();
+    // Draw from unseen first
+    while (chosen.length < Math.min(sampleSize, unseen.length)) {
+      const c = pickFrom(unseen, used);
+      if (!c) break;
+      used.add(keyOf(c));
+      chosen.push(c);
+    }
+    // Only backfill from recently-seen if unseen pool ran dry
     while (chosen.length < Math.min(sampleSize, all.length)) {
-      const c = pick();
-      const key = c.pageid || c.title || c.name;
-      if (!used.has(key)) {
-        used.add(key);
-        chosen.push(c);
-      }
-      if (chosen.length >= all.length) break;
+      const c = pickFrom(all, used);
+      if (!c) break;
+      used.add(keyOf(c));
+      chosen.push(c);
     }
 
-    // Record the pulled IDs so the next 20-card sample excludes them.
-    this._recordPulledIds(chosen);
+    // Record the pulled IDs (window=60) and trigger proportional replenishment if >=20 drawn or unseen<30.
+    this._recordPulledIds(chosen, inputs);
 
     // Resolve images for the chosen 20 cards with max 4 concurrent requests
     // to avoid 429 floods. Each REST lookup is hard-capped at 3000ms so a
@@ -2316,8 +2484,12 @@ export class WikipediaModel {
     // Shuffle to prevent repetitive top results
     const shuffled = rawCandidates.sort(() => Math.random() - 0.5);
 
-    // Apply 3-stage scoring with hard constraints
-    const ranked = filterAndRankCandidates(shuffled, inp, 10);
+    // Apply 3-stage scoring with smart relaxation (minSurvivors = 25)
+    // Backfill remaining slots from broader DB/discovered pool instead of static offline pool.
+    const ranked = filterAndRankCandidates(shuffled, inp, 25, {
+      excludeKeys: this._recentPulledIds,
+      backfillPool: this._discoveredCache
+    });
 
     // Attach evaluation metadata for admin panel and CardView
     ranked.forEach(c => {

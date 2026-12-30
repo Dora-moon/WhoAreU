@@ -37,13 +37,29 @@ const COL_LIMITS = {
   bio_vi: 4000, bio_en: 4000, img_url: 2048, source_wiki: 120
 };
 function trunc(v, max) {
-  if (v == null) return null;
-  const s = String(v);
+  if (v === undefined || v === null) return null;
+  if (typeof v === 'number' && !Number.isFinite(v)) return null;
+  const s = String(v).trim();
+  if (!s || s === 'undefined' || s === 'null' || s === 'NaN') return null;
   return s.length > max ? s.slice(0, max) : s;
 }
 
+function makeCharKey(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return null;
+  const ascii = s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, '_')
+    .replace(/[^a-z0-9_-]/g, '');
+  if (ascii) return ascii.slice(0, COL_LIMITS.char_key);
+  // Fallback for non-Latin scripts (e.g. Japanese/Chinese/Cyrillic)
+  return s.replace(/\s+/g, '_').slice(0, COL_LIMITS.char_key);
+}
+
 // Sanitize a single discovered-character record into safe DB values.
-// undefined -> null, eraYear -> valid integer or null, strings truncated.
+// undefined / NaN -> null, eraYear -> valid integer or null, strings truncated.
 function sanitizeChar(c) {
   if (!c || typeof c !== 'object') return null;
 
@@ -51,34 +67,34 @@ function sanitizeChar(c) {
   if (!name) return null;
 
   const charKey = trunc(
-    c.char_key || String(name).toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_-]/g, ''),
+    c.char_key || c.charKey || makeCharKey(name),
     COL_LIMITS.char_key
   );
+  if (!charKey) return null;
 
   // era_year must be a valid integer or null — never a float, NaN, or string.
   let eraYear = null;
-  const rawYear = c.eraYear != null ? c.eraYear : (c.birth != null ? c.birth : null);
-  if (rawYear != null) {
+  const rawYear = c.eraYear ?? c.era_year ?? c.birth ?? null;
+  if (rawYear !== null && rawYear !== undefined && rawYear !== '') {
     const n = Number(rawYear);
-    if (Number.isFinite(n) && Number.isInteger(n)) eraYear = n;
-    else if (Number.isFinite(n)) eraYear = Math.round(n);
+    if (Number.isFinite(n) && n >= -10000 && n <= 3000) eraYear = Math.trunc(n);
   }
 
   return {
     char_key: charKey,
     name,
     en_title: trunc(c.enTitle || c.en_title || c.wikiTitle || c.title, COL_LIMITS.en_title),
-    universe: trunc(c.universe || 'historical', COL_LIMITS.universe),
-    country: trunc(c.country || c.countryId || 'any', COL_LIMITS.country),
-    gender: trunc(c.gender || 'any', COL_LIMITS.gender),
-    ethnicity: trunc(c.ethnicity || 'any', COL_LIMITS.ethnicity),
-    religion: trunc(c.religion || 'any', COL_LIMITS.religion),
+    universe: trunc(c.universe, COL_LIMITS.universe) || 'historical',
+    country: trunc(c.country || c.countryId, COL_LIMITS.country) || 'any',
+    gender: trunc(c.gender, COL_LIMITS.gender) || 'any',
+    ethnicity: trunc(c.ethnicity, COL_LIMITS.ethnicity) || 'any',
+    religion: trunc(c.religion, COL_LIMITS.religion) || 'any',
     era_year: eraYear,
     target_role: trunc(c.targetRole || c.target_role || null, COL_LIMITS.target_role),
     bio_vi: trunc(c.bioVi || c.bio_vi || c.summaryVi || c.summary || null, COL_LIMITS.bio_vi),
     bio_en: trunc(c.bioEn || c.bio_en || c.summaryEn || c.summary || null, COL_LIMITS.bio_en),
     img_url: trunc(c.imgUrl || c.img_url || c.img || c.imageUrl || null, COL_LIMITS.img_url),
-    source_wiki: trunc(c.source || c.source_wiki || 'wiki', COL_LIMITS.source_wiki)
+    source_wiki: trunc(c.source || c.source_wiki || c.sourceWiki, COL_LIMITS.source_wiki) || 'wiki'
   };
 }
 
@@ -152,8 +168,15 @@ export default async function handler(req, res) {
       const country = q.country || undefined;
       const gender = q.gender || undefined;
       const limit = Number(q.limit) || 120;
+      // excludeKeys: comma-separated char_key list (up to 100) so the pool
+      // never re-serves characters the client already pulled this session.
+      const excludeKeys = String(q.excludeKeys || '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .slice(0, 100);
 
-      const rows = await queryDiscoveredCharacters({ universe, country, gender, limit });
+      const rows = await queryDiscoveredCharacters({ universe, country, gender, limit, excludeKeys });
       return res.status(200).json({
         success: true,
         count: rows.length,
@@ -166,11 +189,16 @@ export default async function handler(req, res) {
       // object, or undefined. Never let an unparseable body reach Neon.
       const body = safeParseBody(req.body);
       const characters = Array.isArray(body.characters) ? body.characters : [];
-      const sanitized = characters.map(sanitizeChar).filter(Boolean);
+      const sanitized = characters
+        .map(sanitizeChar)
+        .filter(c => c && isPersonTitle(c.name));
       const resData = await upsertDiscoveredCharacters(sanitized);
       return res.status(200).json({
         success: true,
-        upserted: resData.upserted,
+        inserted: resData.inserted ?? 0,
+        updated: resData.updated ?? 0,
+        total: resData.total ?? 0,
+        upserted: resData.upserted ?? ((resData.inserted ?? 0) + (resData.updated ?? 0)),
         accepted: sanitized.length,
         errors: resData.errors || []
       });
