@@ -60,8 +60,8 @@ export const SECRET_RECIPES = [{
             era: 'any'
         },
         dropChance: 1.0,
-        customImage: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/Einstein_1921_by_F_Schmutzer_-_restoration.jpg/440px-Einstein_1921_by_F_Schmutzer_-_restoration.jpg',
-        customAudio: '',
+        customImage: '/assets/mythic/bk.png',
+        customAudio: '/assets/mythic/bk.mp3',
         customIntro: 'Một thực thể sẽ gay được nhà phát triển ưu ái thêm vô với mục địch chơi ngu.',
         goalObjective: 'Hoàn thành chuỗi thử thách để xác nhận tham ra ông bố đơn thân.',
         miniGames: ['dino_runner', 'green_zone_timing', 'puzzle_unlock', 'lockpick_dial']
