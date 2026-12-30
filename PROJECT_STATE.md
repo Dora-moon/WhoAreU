@@ -660,5 +660,51 @@ Verified all 7 overhaul systems and fixed runtime issues uncovered by `verify_ov
 
 ---
 
+## Custom User ID Load/Create Fix & Per-User Settings Persistence (2026-12-30)
+
+Fixed `switchUserId()` so switching accounts never overwrites existing data, added explicit `isNewUser`/`exists` flags on `GET /api/sync-state`, and persisted ALL settings (including AI provider, API key, model, language, theme, storyTone, and audio preferences) per `userId` in `user_resources.settings_json`.
+
+**Changes:**
+- **`api/_db.js`**:
+  - Added `settings_json JSONB DEFAULT '{}'::jsonb` to `CREATE TABLE IF NOT EXISTS user_resources` and migration-safe `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`.
+  - Added `normalizeSettingsObj()` helper so `settings_json` is always returned as a parsed plain object.
+  - Updated `getUserResources()` to return explicit `exists: true|false` and `isNewUser: true|false` flags reflecting whether the `userId` already existed before the call.
+  - Updated `updateUserResources()` to accept `settings`/`settings_json` and **merge** into existing `settings_json` (`COALESCE(...) || ...`) so partial syncs never wipe saved settings.
+- **`api/sync-state.js`**:
+  - `GET /api/sync-state?userId=...` now returns `{ success: true, isNewUser, exists, ..., settings, settings_json, cards, inventory }` without overwriting existing rows and returning `cards: []` for newly created users.
+  - `POST /api/sync-state` accepts `settings` / `settings_json`, merges & persists it, and returns it in the JSON response.
+- **`js/models/UserProfileModel.js`**:
+  - Added `getAllSettings()` and `applySettings(settingsObj, { resetIfMissing })` covering `provider`, `apiKey`, `model`, `lang`, `theme`, `storyTone`, `soundOn`, and `volume`.
+  - Updated `syncStateToRemote()` to include `settings` / `settings_json` on every sync.
+  - Updated `syncFromRemote()` to hydrate saved `settings`.
+  - Rewrote `switchUserId(newId, inventoryModel, gachaModel)` to cancel any pending debounced sync timer FIRST, fetch `GET /api/sync-state?userId=<id>` BEFORE mutating local state, load existing accounts faithfully (`isNewUser === false`), or initialize cleanly without leaking the previous account's API key/settings (`isNewUser === true`).
+- **`js/views/SettingsView.js`**:
+  - Added immediate `userProfileModel.syncStateToRemote()` on Save and Clear, `scheduleSyncState()` on volume changes, and `syncFormFromModel()` to refresh `#settingsDlg` inputs after account switches.
+- **`js/controllers/AppController.js`**:
+  - Wired `userProfileModel.storyModel` and `userProfileModel.audioView`.
+  - Applied theme, language, sound icon, and `#settingsDlg` inputs on remote hydration and after `switchUserId()`.
+  - Updated switch toast messages to `"Loaded existing account: <userId>"` / `"Created new account: <userId>"`.
+  - Scheduled sync on theme, language, and sound toggles.
+
+**Verification:**
+- `node --check` passed on `api/_db.js`, `api/sync-state.js`, `js/models/UserProfileModel.js`, `js/views/SettingsView.js`, and `js/controllers/AppController.js`.
+- `node verify_user_id.mjs` → **5 passed, 0 failed**:
+  1. `GET /api/sync-state?userId=test_alpha` creates new user (`isNewUser: true`, `gems: 1600`).
+  2. `POST /api/sync-state` persists `gems: 5000`, `user_name: "Alpha"`, and full `settings` incl. `apiKey: "AIzaTEST123"`, preserved across partial POSTs.
+  3. Switching to brand-new `test_beta` returns `isNewUser: true`, `gems: 1600`, `settings: {}` (no leak).
+  4. Switching back to `test_alpha` returns `isNewUser: false`, `gems: 5000`, `user_name: "Alpha"`, and exact saved `settings`.
+  5. `UserProfileModel.switchUserId()` never POSTs during switch, loads existing account faithfully, isolates brand-new accounts, and preserves Alpha across round-trip switches.
+
+**Modified / created files:**
+- `api/_db.js`
+- `api/sync-state.js`
+- `js/models/UserProfileModel.js`
+- `js/views/SettingsView.js`
+- `js/controllers/AppController.js`
+- `verify_user_id.mjs` (NEW)
+- `PROJECT_STATE.md`
+
+---
+
 ## Rule for Future Sessions
 At the end of every task, update `PROJECT_STATE.md` with the modified file paths and current status.

@@ -11,9 +11,22 @@ function getRows(result) {
   return [];
 }
 
+function normalizeSettingsObj(raw) {
+  if (raw == null) return {};
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  return typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+}
+
 // Fallback in-memory store for local testing without database connection string
 export const fallbackStore = {
-  resources: new Map(), // userId -> { user_id, gems: 1600, pity_counter: 0, total_spins: 0, total_exports: 0 }
+  resources: new Map(), // userId -> { user_id, gems: 1600, pity_counter: 0, total_spins: 0, total_exports: 0, settings_json: {} }
   cards: new Map(),      // card_id -> card
   discoveredCharacters: new Map() // char_key -> discovered character record
 };
@@ -33,6 +46,7 @@ export async function ensureTables() {
             pity_counter INTEGER NOT NULL DEFAULT 0,
             total_spins INTEGER NOT NULL DEFAULT 0,
             total_exports INTEGER NOT NULL DEFAULT 0,
+            settings_json JSONB DEFAULT '{}'::jsonb,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
           );
@@ -59,6 +73,11 @@ export async function ensureTables() {
         // Add user_name column if it doesn't exist (for migrations).
         try {
           await sql`ALTER TABLE user_resources ADD COLUMN IF NOT EXISTS user_name VARCHAR(200) DEFAULT '';`;
+        } catch (e) {}
+
+        // Add settings_json column if it doesn't exist (for migrations).
+        try {
+          await sql`ALTER TABLE user_resources ADD COLUMN IF NOT EXISTS settings_json JSONB DEFAULT '{}'::jsonb;`;
         } catch (e) {}
 
         // Add img_url column to user_cards if it doesn't exist (for migrations),
@@ -109,7 +128,8 @@ export async function ensureTables() {
 export async function getUserResources(userId, defaultGems = 1600) {
   if (!userId) return null;
   if (!sql) {
-    if (!fallbackStore.resources.has(userId)) {
+    const alreadyExists = fallbackStore.resources.has(userId);
+    if (!alreadyExists) {
       fallbackStore.resources.set(userId, {
         user_id: userId,
         user_name: '',
@@ -117,17 +137,24 @@ export async function getUserResources(userId, defaultGems = 1600) {
         pity_counter: 0,
         total_spins: 0,
         total_exports: 0,
+        settings_json: {},
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       });
     }
-    return fallbackStore.resources.get(userId);
+    const row = fallbackStore.resources.get(userId);
+    return {
+      ...row,
+      settings_json: normalizeSettingsObj(row.settings_json),
+      exists: alreadyExists,
+      isNewUser: !alreadyExists
+    };
   }
 
   await ensureTables();
 
   const result = await sql`
-    SELECT user_id, user_name, gems, pity_counter, total_spins, total_exports, created_at, updated_at
+    SELECT user_id, user_name, gems, pity_counter, total_spins, total_exports, settings_json, created_at, updated_at
     FROM user_resources
     WHERE user_id = ${userId}
     LIMIT 1;
@@ -135,41 +162,77 @@ export async function getUserResources(userId, defaultGems = 1600) {
   const rows = getRows(result);
 
   if (rows && rows.length > 0) {
-    return rows[0];
+    return {
+      ...rows[0],
+      settings_json: normalizeSettingsObj(rows[0].settings_json),
+      exists: true,
+      isNewUser: false
+    };
   }
 
-  // If userId does not exist, initialize with default starting Gems
+  // If userId does not exist, initialize with default starting Gems and empty settings
   const initRes = await sql`
-    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports)
-    VALUES (${userId}, '', ${defaultGems}, 0, 0, 0)
+    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports, settings_json)
+    VALUES (${userId}, '', ${defaultGems}, 0, 0, 0, '{}'::jsonb)
     ON CONFLICT (user_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP
-    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, created_at, updated_at;
+    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, settings_json, created_at, updated_at;
   `;
   const initRows = getRows(initRes);
 
-  return initRows[0];
+  return {
+    ...initRows[0],
+    settings_json: normalizeSettingsObj(initRows[0] && initRows[0].settings_json),
+    exists: false,
+    isNewUser: true
+  };
 }
 
-export async function updateUserResources(userId, { user_name, gems, pity_counter, total_spins, total_exports }) {
+export async function updateUserResources(userId, { user_name, gems, pity_counter, total_spins, total_exports, settings_json, settings }) {
   if (!userId) return null;
 
+  const hasSettings = (settings_json !== undefined && settings_json !== null) || (settings !== undefined && settings !== null);
+  const incomingSettings = hasSettings ? normalizeSettingsObj(settings_json !== undefined ? settings_json : settings) : null;
+
   if (!sql) {
-    const current = await getUserResources(userId);
+    if (!fallbackStore.resources.has(userId)) {
+      fallbackStore.resources.set(userId, {
+        user_id: userId,
+        user_name: '',
+        gems: 1600,
+        pity_counter: 0,
+        total_spins: 0,
+        total_exports: 0,
+        settings_json: {},
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      });
+    }
+    const current = fallbackStore.resources.get(userId);
     if (user_name !== undefined && user_name !== null) current.user_name = String(user_name);
     if (gems !== undefined && gems !== null) current.gems = Number(gems);
     if (pity_counter !== undefined && pity_counter !== null) current.pity_counter = Number(pity_counter);
     if (total_spins !== undefined && total_spins !== null) current.total_spins = Number(total_spins);
     if (total_exports !== undefined && total_exports !== null) current.total_exports = Number(total_exports);
+    if (incomingSettings !== null) {
+      current.settings_json = {
+        ...normalizeSettingsObj(current.settings_json),
+        ...incomingSettings
+      };
+    } else {
+      current.settings_json = normalizeSettingsObj(current.settings_json);
+    }
     current.updated_at = new Date().toISOString();
     fallbackStore.resources.set(userId, current);
-    return current;
+    return { ...current, settings_json: normalizeSettingsObj(current.settings_json) };
   }
 
   await ensureTables();
 
-  // Upsert user_resources
+  const settingsJsonStr = incomingSettings !== null ? JSON.stringify(incomingSettings) : null;
+
+  // Upsert user_resources — merge settings_json so partial syncs never wipe saved settings
   const res = await sql`
-    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports, updated_at)
+    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports, settings_json, updated_at)
     VALUES (
       ${userId},
       COALESCE(${user_name !== undefined && user_name !== null ? String(user_name) : null}, ''),
@@ -177,6 +240,7 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
       COALESCE(${pity_counter !== undefined && pity_counter !== null ? Number(pity_counter) : null}, 0),
       COALESCE(${total_spins !== undefined && total_spins !== null ? Number(total_spins) : null}, 0),
       COALESCE(${total_exports !== undefined && total_exports !== null ? Number(total_exports) : null}, 0),
+      COALESCE(${settingsJsonStr}::jsonb, '{}'::jsonb),
       CURRENT_TIMESTAMP
     )
     ON CONFLICT (user_id) DO UPDATE SET
@@ -185,12 +249,19 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
       pity_counter = CASE WHEN ${pity_counter !== undefined && pity_counter !== null} THEN ${Number(pity_counter)} ELSE user_resources.pity_counter END,
       total_spins = CASE WHEN ${total_spins !== undefined && total_spins !== null} THEN ${Number(total_spins)} ELSE user_resources.total_spins END,
       total_exports = CASE WHEN ${total_exports !== undefined && total_exports !== null} THEN ${Number(total_exports)} ELSE user_resources.total_exports END,
+      settings_json = CASE
+        WHEN ${settingsJsonStr !== null} THEN COALESCE(user_resources.settings_json, '{}'::jsonb) || COALESCE(${settingsJsonStr}::jsonb, '{}'::jsonb)
+        ELSE COALESCE(user_resources.settings_json, '{}'::jsonb)
+      END,
       updated_at = CURRENT_TIMESTAMP
-    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, created_at, updated_at;
+    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, settings_json, created_at, updated_at;
   `;
   const rows = getRows(res);
 
-  return rows[0];
+  return {
+    ...rows[0],
+    settings_json: normalizeSettingsObj(rows[0] && rows[0].settings_json)
+  };
 }
 
 export async function getUserCards(userId) {

@@ -816,6 +816,8 @@ export class UserProfileModel {
     this._gemListeners = [];
     this.gachaModel = null;
     this.inventoryModel = null;
+    this.storyModel = null;
+    this.audioView = null;
 
     this.gems = this._load(this.gemsKey, 1600);
     this.totalSpins = this._load(this.spinsKey, 0);
@@ -980,6 +982,117 @@ export class UserProfileModel {
     return cleaned;
   }
 
+  getAllSettings() {
+    const storySettings = this.storyModel && typeof this.storyModel.getSettings === 'function'
+      ? this.storyModel.getSettings()
+      : {};
+    let provider = storySettings.provider || 'gemini';
+    let apiKey = storySettings.apiKey || storySettings.key || '';
+    let model = storySettings.selectedModel || storySettings.model || 'gemini-3.8-flash';
+    try {
+      if (!this.storyModel && typeof localStorage !== 'undefined') {
+        provider = localStorage.getItem('provider') || provider;
+        apiKey = localStorage.getItem('apiKey') || apiKey;
+        model = localStorage.getItem('selectedModel') || model;
+      }
+    } catch (_) {}
+
+    return {
+      provider,
+      apiKey,
+      model,
+      lang: this.lang || 'en',
+      theme: this.theme || 'dark',
+      storyTone: this.storyTone || 'comedy',
+      soundOn: this.audioView ? Boolean(this.audioView.on) : true,
+      volume: this.audioView && Number.isFinite(Number(this.audioView.vol)) ? Number(this.audioView.vol) : 0.6
+    };
+  }
+
+  applySettings(settingsObj = {}, options = {}) {
+    if (!settingsObj || typeof settingsObj !== 'object') return false;
+    const isReset = Boolean(options.resetIfMissing);
+    let changed = false;
+
+    if (settingsObj.lang === 'en' || settingsObj.lang === 'vi') {
+      if (this.lang !== settingsObj.lang) {
+        this.setLanguage(settingsObj.lang);
+        changed = true;
+      }
+    }
+
+    if (settingsObj.theme === 'dark' || settingsObj.theme === 'light') {
+      if (this.theme !== settingsObj.theme) {
+        this.setTheme(settingsObj.theme);
+        changed = true;
+      }
+    }
+
+    if (typeof settingsObj.storyTone === 'string' && settingsObj.storyTone) {
+      if (this.storyTone !== settingsObj.storyTone) {
+        this.setStoryTone(settingsObj.storyTone);
+        changed = true;
+      }
+    }
+
+    const hasAi =
+      settingsObj.provider !== undefined ||
+      settingsObj.apiKey !== undefined ||
+      settingsObj.key !== undefined ||
+      settingsObj.model !== undefined ||
+      settingsObj.selectedModel !== undefined;
+
+    if (hasAi || isReset) {
+      const nextProvider = settingsObj.provider || 'gemini';
+      const nextKey = settingsObj.apiKey !== undefined
+        ? String(settingsObj.apiKey || '').trim()
+        : (settingsObj.key !== undefined ? String(settingsObj.key || '').trim() : '');
+      const nextModel = settingsObj.model || settingsObj.selectedModel || 'gemini-3.8-flash';
+
+      if (this.storyModel && typeof this.storyModel.saveSettings === 'function') {
+        this.storyModel.saveSettings({
+          provider: nextProvider,
+          apiKey: nextKey,
+          key: nextKey,
+          selectedModel: nextModel,
+          model: nextModel
+        });
+      } else {
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('provider', nextProvider);
+            localStorage.setItem('apiKey', nextKey);
+            localStorage.setItem('selectedModel', nextModel);
+            localStorage.setItem('wg_set', JSON.stringify({
+              provider: nextProvider,
+              apiKey: nextKey,
+              key: nextKey,
+              selectedModel: nextModel,
+              model: nextModel
+            }));
+          }
+        } catch (_) {}
+      }
+      changed = true;
+    }
+
+    if (this.audioView) {
+      if (typeof settingsObj.soundOn === 'boolean' && this.audioView.on !== settingsObj.soundOn) {
+        this.audioView.on = settingsObj.soundOn;
+        if (typeof this.audioView._save === 'function') this.audioView._save();
+        changed = true;
+      }
+      if (settingsObj.volume !== undefined && Number.isFinite(Number(settingsObj.volume))) {
+        if (typeof this.audioView.setVol === 'function') {
+          this.audioView.setVol(Math.max(0, Math.min(1, Number(settingsObj.volume))));
+        }
+        changed = true;
+      }
+    }
+
+    return changed;
+  }
+
   async switchUserId(newId, inventoryModel = null, gachaModel = null) {
     const cleanId = UserProfileModel.sanitizeUserId(newId);
     if (!cleanId) {
@@ -989,12 +1102,30 @@ export class UserProfileModel {
       };
     }
 
-    // Cancel any debounced save so the previous account cannot overwrite the new ID
+    // CRITICAL: Cancel any pending debounced POST /api/sync-state timer FIRST
+    // so the previous account's local state is NEVER pushed under the new ID.
     if (this._syncTimer) {
       clearTimeout(this._syncTimer);
       this._syncTimer = null;
     }
 
+    const targetGacha = gachaModel || this.gachaModel;
+    const targetInv = inventoryModel || this.inventoryModel;
+
+    // Fetch GET /api/sync-state?userId=<cleanId> FIRST before overwriting local state.
+    let data = null;
+    if (typeof fetch !== 'undefined') {
+      try {
+        const resp = await fetch(`/api/sync-state?userId=${encodeURIComponent(cleanId)}`);
+        if (resp && resp.ok) {
+          data = await resp.json();
+        }
+      } catch (_) {
+        data = null;
+      }
+    }
+
+    // Persist active userId in localStorage
     this.userId = cleanId;
     try {
       if (typeof localStorage !== 'undefined') {
@@ -1002,34 +1133,82 @@ export class UserProfileModel {
       }
     } catch (e) {}
 
-    // Reset account-scoped runtime values cleanly before hydrating remote state
+    // Case 1: Remote reachable and account ALREADY EXISTS — load everything faithfully
+    if (data && data.success && data.isNewUser === false) {
+      if (typeof data.user_name === 'string') {
+        this.fields.uName = data.user_name.trim() || this.fields.uName;
+        this.save();
+      }
+      this.gems = data.gems !== undefined && data.gems !== null ? Number(data.gems) : 1600;
+      this.totalSpins = data.total_spins !== undefined && data.total_spins !== null ? Number(data.total_spins) : 0;
+      this.totalExports = data.total_exports !== undefined && data.total_exports !== null ? Number(data.total_exports) : 0;
+      this._save(this.gemsKey, this.gems);
+      this._save(this.spinsKey, this.totalSpins);
+      this._save(this.exportsKey, this.totalExports);
+      this._notifyGemsChange();
+
+      if (targetGacha) {
+        const remotePity = Number(data.pity_counter !== undefined ? data.pity_counter : data.pityCounter) || 0;
+        if (typeof targetGacha.setPity === 'function') targetGacha.setPity(remotePity);
+        else targetGacha.pity = remotePity;
+      }
+
+      if (targetInv && typeof targetInv.clear === 'function') {
+        targetInv.clear();
+      }
+      if (targetInv && Array.isArray(data.cards) && typeof targetInv.syncFromRemoteCards === 'function') {
+        targetInv.syncFromRemoteCards(data.cards);
+      }
+
+      const savedSettings = data.settings && typeof data.settings === 'object'
+        ? data.settings
+        : (data.settings_json && typeof data.settings_json === 'object' ? data.settings_json : {});
+      this.applySettings(savedSettings, { resetIfMissing: false });
+
+      return {
+        success: true,
+        userId: cleanId,
+        isNewUser: false,
+        exists: true,
+        hydrated: true,
+        gems: this.gems,
+        userName: this.fields.uName || '',
+        settings: savedSettings
+      };
+    }
+
+    // Case 2: Brand new userId (data.isNewUser === true) or offline fallback — start clean
     this.gems = 1600;
     this.totalSpins = 0;
     this.totalExports = 0;
+    this.fields.uName = '';
+    this.save();
     this._save(this.gemsKey, this.gems);
     this._save(this.spinsKey, this.totalSpins);
     this._save(this.exportsKey, this.totalExports);
     this._notifyGemsChange();
 
-    const targetGacha = gachaModel || this.gachaModel;
     if (targetGacha) {
       if (typeof targetGacha.setPity === 'function') targetGacha.setPity(0);
       else targetGacha.pity = 0;
     }
 
-    const targetInv = inventoryModel || this.inventoryModel;
     if (targetInv && typeof targetInv.clear === 'function') {
       targetInv.clear();
     }
 
-    // Immediately pull full state from Neon Postgres for the new userId
-    const hydrated = await this.syncFromRemote(targetInv, targetGacha);
+    // Do NOT leak the previous account's API key / AI settings into a new account
+    this.applySettings({}, { resetIfMissing: true });
+
     return {
       success: true,
       userId: cleanId,
-      hydrated,
+      isNewUser: true,
+      exists: false,
+      hydrated: Boolean(data && data.success),
       gems: this.gems,
-      userName: this.fields.uName || ''
+      userName: this.fields.uName || '',
+      settings: {}
     };
   }
 
@@ -1123,6 +1302,7 @@ export class UserProfileModel {
         pityVal = Number(savedPity) || 0;
       }
 
+      const settingsPayload = this.getAllSettings();
       const resp = await fetch('/api/sync-state', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1135,7 +1315,9 @@ export class UserProfileModel {
           total_spins: this.totalSpins,
           totalSpins: this.totalSpins,
           total_exports: this.totalExports,
-          totalExports: this.totalExports
+          totalExports: this.totalExports,
+          settings: settingsPayload,
+          settings_json: settingsPayload
         })
       });
       if (!resp.ok) return null;
@@ -1200,6 +1382,16 @@ export class UserProfileModel {
         if (targetInv && Array.isArray(data.cards)) {
           const invChanged = targetInv.syncFromRemoteCards(data.cards);
           if (invChanged) changed = true;
+        }
+
+        // 5. Hydrate Saved Settings (provider, apiKey, model, lang, theme, storyTone, audio)
+        const remoteSettings = data.settings && typeof data.settings === 'object'
+          ? data.settings
+          : (data.settings_json && typeof data.settings_json === 'object' ? data.settings_json : null);
+        if (remoteSettings && Object.keys(remoteSettings).length > 0) {
+          if (this.applySettings(remoteSettings, { resetIfMissing: false })) {
+            changed = true;
+          }
         }
 
         return changed;

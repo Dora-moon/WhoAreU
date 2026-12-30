@@ -24,14 +24,21 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Missing or invalid userId parameter' });
       }
 
-      // 1. Get or initialize user_resources (defaults to 1600 gems, 0 pity, 0 spins, 0 exports)
+      // 1. Get or initialize user_resources (defaults to 1600 gems, 0 pity, 0 spins, 0 exports, {})
       const resources = await getUserResources(userId, 1600);
+      const exists = Boolean(resources.exists);
+      const isNewUser = !exists;
 
-      // 2. Get user_cards inventory
-      const cards = await getUserCards(userId);
+      // 2. Get user_cards inventory (empty array for newly created accounts)
+      const cards = exists ? await getUserCards(userId) : [];
+      const savedSettings = resources.settings_json && typeof resources.settings_json === 'object'
+        ? resources.settings_json
+        : {};
 
       return res.status(200).json({
         success: true,
+        isNewUser,
+        exists,
         userId: resources.user_id,
         user_name: resources.user_name || '',
         gems: resources.gems,
@@ -41,6 +48,8 @@ export default async function handler(req, res) {
         totalSpins: resources.total_spins,
         total_exports: resources.total_exports,
         totalExports: resources.total_exports,
+        settings: savedSettings,
+        settings_json: savedSettings,
         cards: cards,
         inventory: cards
       });
@@ -64,14 +73,19 @@ export default async function handler(req, res) {
       const pity_counter = body.pity_counter !== undefined ? body.pity_counter : body.pityCounter;
       const total_spins = body.total_spins !== undefined ? body.total_spins : body.totalSpins;
       const total_exports = body.total_exports !== undefined ? body.total_exports : body.totalExports;
+      const settings_json = body.settings_json !== undefined ? body.settings_json : body.settings;
 
       const updated = await updateUserResources(userId, {
         user_name,
         gems,
         pity_counter,
         total_spins,
-        total_exports
+        total_exports,
+        settings_json
       });
+      const savedSettings = updated.settings_json && typeof updated.settings_json === 'object'
+        ? updated.settings_json
+        : {};
 
       return res.status(200).json({
         success: true,
@@ -83,7 +97,9 @@ export default async function handler(req, res) {
         total_spins: updated.total_spins,
         totalSpins: updated.total_spins,
         total_exports: updated.total_exports,
-        totalExports: updated.total_exports
+        totalExports: updated.total_exports,
+        settings: savedSettings,
+        settings_json: savedSettings
       });
     }
 

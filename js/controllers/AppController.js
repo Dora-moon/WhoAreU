@@ -43,6 +43,7 @@ export class AppController {
     this.inventoryModel.userProfileModel = this.userProfileModel;
     this.userProfileModel.inventoryModel = this.inventoryModel;
     this.userProfileModel.gachaModel = this.gachaModel;
+    this.userProfileModel.storyModel = this.storyModel;
     this.gachaModel.userProfileModel = this.userProfileModel;
 
     // Admin Control Panel UI state
@@ -84,6 +85,7 @@ export class AppController {
       cardView: this.cardView,
       userProfileModel: this.userProfileModel
     });
+    this.userProfileModel.audioView = this.audioView;
 
     // Initialize Sub-Controllers
     this.storyController = new StoryController({
@@ -174,6 +176,14 @@ export class AppController {
         this.gachaModel
       );
 
+      this.applyTheme();
+      this.applyLanguage();
+      if (this.settingsView && typeof this.settingsView.syncFormFromModel === 'function') {
+        this.settingsView.syncFormFromModel();
+      }
+      if (this.$('#btnSound') && this.audioView) {
+        this.$('#btnSound').textContent = this.audioView.on ? '🔊' : '🔇';
+      }
       this.cardView.updateGemsBadge(this.userProfileModel.getGems());
       this.cardView.updateInventoryBadge(this.inventoryModel.getCount());
       if (this.gachaController) {
@@ -223,16 +233,28 @@ export class AppController {
           return;
         }
         this.profileView.syncFormValues(this.userProfileModel.fields, this.userProfileModel);
-        this.profileView.updateUserIdDisplay(
-          res.userId,
-          `✅ Active ID: ${res.userId} (${res.hydrated ? 'synced from DB' : 'fresh local/new ID'})`
-        );
+        this.applyTheme();
+        this.applyLanguage();
+        if (this.settingsView && typeof this.settingsView.syncFormFromModel === 'function') {
+          this.settingsView.syncFormFromModel();
+        }
+        if (this.$('#btnSound') && this.audioView) {
+          this.$('#btnSound').textContent = this.audioView.on ? '🔊' : '🔇';
+        }
+        const statusMsg = res.isNewUser
+          ? `✅ Created new account: ${res.userId}`
+          : `✅ Loaded existing account: ${res.userId}`;
+        this.profileView.updateUserIdDisplay(res.userId, statusMsg);
         this.cardView.updateGemsBadge(this.userProfileModel.getGems());
         this.cardView.updateInventoryBadge(this.inventoryModel.getCount());
         if (this.gachaController) this.gachaController.renderInitialPity();
         this.userProfileModel.checkAdminTrigger();
         this.updateAdminBadge();
-        this.cardView.toast(`🔑 Switched to account: ${res.userId}`);
+        this.cardView.toast(
+          res.isNewUser
+            ? `Created new account: ${res.userId}`
+            : `Loaded existing account: ${res.userId}`
+        );
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -309,6 +331,7 @@ export class AppController {
       const nextTheme = this.userProfileModel.theme === 'dark' ? 'light' : 'dark';
       this.userProfileModel.setTheme(nextTheme);
       this.applyTheme();
+      this.userProfileModel.scheduleSyncState();
     };
 
     // Language toggle
@@ -316,6 +339,7 @@ export class AppController {
       const nextLang = this.userProfileModel.lang === 'en' ? 'vi' : 'en';
       this.userProfileModel.setLanguage(nextLang);
       this.applyLanguage();
+      this.userProfileModel.scheduleSyncState();
     };
 
     // Sound toggle
@@ -323,6 +347,7 @@ export class AppController {
     this.$('#btnSound').onclick = () => {
       const on = this.audioView.toggleSound();
       this.$('#btnSound').textContent = on ? '🔊' : '🔇';
+      this.userProfileModel.scheduleSyncState();
     };
 
     // Admin Pool button (only visible in Admin Mode)

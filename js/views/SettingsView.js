@@ -166,6 +166,9 @@ export class SettingsView {
       this.sVol.oninput = () => {
         const v = Number(this.sVol.value) / 100;
         this.audioView.setVol(v);
+        if (this.userProfileModel && typeof this.userProfileModel.scheduleSyncState === 'function') {
+          this.userProfileModel.scheduleSyncState();
+        }
       };
     }
 
@@ -184,6 +187,10 @@ export class SettingsView {
           model
         });
 
+        if (this.userProfileModel && typeof this.userProfileModel.syncStateToRemote === 'function') {
+          this.userProfileModel.syncStateToRemote().catch(() => {});
+        }
+
         this.close();
         if (this.cardView && this.userProfileModel) {
           this.cardView.toast(this.userProfileModel.t('savedSet') || 'Settings saved.');
@@ -199,10 +206,30 @@ export class SettingsView {
         if (this.sProv) this.sProv.value = 'gemini';
         this.updateKeyHelpBadge('gemini', this.getLang());
         this.populateModels('gemini', 'gemini-3.8-flash', this.getLang());
+        if (this.userProfileModel && typeof this.userProfileModel.syncStateToRemote === 'function') {
+          this.userProfileModel.syncStateToRemote().catch(() => {});
+        }
         if (this.cardView && this.userProfileModel) {
           this.cardView.toast(this.getLang() === 'vi' ? 'Đã xóa khóa API và đặt lại mặc định.' : 'API Key cleared. Reset to default.');
         }
       };
+    }
+  }
+
+  syncFormFromModel() {
+    const settings = this.storyModel.getSettings();
+    const lang = this.getLang();
+    const provider = PROVIDER_CONFIG[settings.provider] ? settings.provider : 'gemini';
+    const selectedModel = settings.selectedModel || settings.model || PROVIDER_CONFIG[provider].defaultModel;
+
+    this.populateProviders(provider);
+    if (this.sKey) {
+      this.sKey.value = settings.apiKey || settings.key || '';
+    }
+    this.updateKeyHelpBadge(provider, lang);
+    this.populateModels(provider, selectedModel, lang);
+    if (this.sVol && this.audioView) {
+      this.sVol.value = Math.round(this.audioView.vol * 100);
     }
   }
 
