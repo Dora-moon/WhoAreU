@@ -41,6 +41,15 @@ export default async function handler(req, res) {
       const savedSettings = resources.settings_json && typeof resources.settings_json === 'object'
         ? resources.settings_json
         : {};
+      const ownedCharms = (savedSettings.ownedCharms && typeof savedSettings.ownedCharms === 'object')
+        ? savedSettings.ownedCharms
+        : (savedSettings.economy?.ownedCharms || { charm_basic: 0, charm_advanced: 0, charm_x2: 0 });
+      const activeCharm = savedSettings.activeCharm !== undefined
+        ? savedSettings.activeCharm
+        : (savedSettings.economy?.activeCharm ?? savedSettings.economy?.luck_buff ?? null);
+      const redeemedGiftCodes = Array.isArray(savedSettings.redeemedGiftCodes)
+        ? savedSettings.redeemedGiftCodes.map(c => String(c || '').trim().toUpperCase()).filter(Boolean)
+        : [];
 
       return res.status(200).json({
         success: true,
@@ -55,6 +64,9 @@ export default async function handler(req, res) {
         totalSpins: resources.total_spins,
         total_exports: resources.total_exports,
         totalExports: resources.total_exports,
+        ownedCharms,
+        activeCharm,
+        redeemedGiftCodes,
         settings: savedSettings,
         settings_json: savedSettings,
         cards: cards,
@@ -114,7 +126,19 @@ export default async function handler(req, res) {
       const pity_counter = body.pity_counter !== undefined ? body.pity_counter : body.pityCounter;
       const total_spins = body.total_spins !== undefined ? body.total_spins : body.totalSpins;
       const total_exports = body.total_exports !== undefined ? body.total_exports : body.totalExports;
-      const settings_json = body.settings_json !== undefined ? body.settings_json : body.settings;
+      const rawSettings = body.settings_json !== undefined ? body.settings_json : body.settings;
+      const settings_json = (rawSettings && typeof rawSettings === 'object') ? { ...rawSettings } : undefined;
+      if (settings_json) {
+        if (body.ownedCharms !== undefined && settings_json.ownedCharms === undefined) {
+          settings_json.ownedCharms = body.ownedCharms;
+        }
+        if (body.activeCharm !== undefined && settings_json.activeCharm === undefined) {
+          settings_json.activeCharm = body.activeCharm;
+        }
+        if (Array.isArray(body.redeemedGiftCodes) && settings_json.redeemedGiftCodes === undefined) {
+          settings_json.redeemedGiftCodes = body.redeemedGiftCodes;
+        }
+      }
 
       const updated = await updateUserResources(userId, {
         user_name,
@@ -127,6 +151,15 @@ export default async function handler(req, res) {
       const savedSettings = updated.settings_json && typeof updated.settings_json === 'object'
         ? updated.settings_json
         : {};
+      const ownedCharms = (savedSettings.ownedCharms && typeof savedSettings.ownedCharms === 'object')
+        ? savedSettings.ownedCharms
+        : (savedSettings.economy?.ownedCharms || { charm_basic: 0, charm_advanced: 0, charm_x2: 0 });
+      const activeCharm = savedSettings.activeCharm !== undefined
+        ? savedSettings.activeCharm
+        : (savedSettings.economy?.activeCharm ?? savedSettings.economy?.luck_buff ?? null);
+      const redeemedGiftCodes = Array.isArray(savedSettings.redeemedGiftCodes)
+        ? savedSettings.redeemedGiftCodes.map(c => String(c || '').trim().toUpperCase()).filter(Boolean)
+        : [];
 
       return res.status(200).json({
         success: true,
@@ -139,6 +172,9 @@ export default async function handler(req, res) {
         totalSpins: updated.total_spins,
         total_exports: updated.total_exports,
         totalExports: updated.total_exports,
+        ownedCharms,
+        activeCharm,
+        redeemedGiftCodes,
         settings: savedSettings,
         settings_json: savedSettings
       });

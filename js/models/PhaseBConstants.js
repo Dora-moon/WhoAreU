@@ -296,10 +296,49 @@ export function isConsecutiveDay(prevKey, currKey) {
   return Math.round((currUtc - prevUtc) / 86400000) === 1;
 }
 
+export const CHARM_IDS = ['charm_basic', 'charm_advanced', 'charm_x2'];
+
+export function defaultOwnedCharms() {
+  return {
+    charm_basic: 0,
+    charm_advanced: 0,
+    charm_x2: 0
+  };
+}
+
+export function normalizeOwnedCharms(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    charm_basic: Math.max(0, Math.floor(Number(src.charm_basic ?? src.lucky_basic) || 0)),
+    charm_advanced: Math.max(0, Math.floor(Number(src.charm_advanced ?? src.lucky_pro) || 0)),
+    charm_x2: Math.max(0, Math.floor(Number(src.charm_x2 ?? src.lucky_x2) || 0))
+  };
+}
+
+export function normalizeActiveCharm(raw = null) {
+  if (!raw || typeof raw !== 'object') return null;
+  const remainingSpins = Math.max(0, Math.floor(Number(raw.remainingSpins) || 0));
+  const luckBonus = Number(raw.luckBonus ?? raw.bonusPct) || 0;
+  if (remainingSpins <= 0 || luckBonus <= 0) return null;
+  const id = String(raw.id || 'charm_basic');
+  const item = SHOP_ITEMS[id] || {};
+  return {
+    id,
+    name: String(raw.name || raw.nameVi || item.nameVi || 'Bùa May Mắn'),
+    nameVi: String(raw.nameVi || raw.name || item.nameVi || 'Bùa May Mắn'),
+    nameEn: String(raw.nameEn || item.nameEn || raw.name || 'Luck Charm'),
+    luckBonus,
+    bonusPct: luckBonus,
+    remainingSpins
+  };
+}
+
 export function defaultEconomyState() {
   return {
     tickets_x10: 0,
-    luck_buff: null, // { id, nameVi, nameEn, bonusPct, remainingSpins }
+    luck_buff: null, // mirror of activeCharm: { id, name, nameVi, nameEn, luckBonus, bonusPct, remainingSpins }
+    ownedCharms: defaultOwnedCharms(),
+    activeCharm: null,
     heart_potions: 0,
     hearts: BASE_MAX_HEARTS
   };
@@ -369,16 +408,14 @@ export function normalizePhaseBState(raw = {}, now = new Date()) {
   const weekKey = getISOWeekKey(now);
 
   const rawEco = raw.economy && typeof raw.economy === 'object' ? raw.economy : {};
-  const rawBuff = rawEco.luck_buff && typeof rawEco.luck_buff === 'object' ? rawEco.luck_buff : null;
-  const luck_buff = rawBuff && Number(rawBuff.remainingSpins) > 0 && Number(rawBuff.bonusPct) > 0
-    ? {
-        id: String(rawBuff.id || 'charm'),
-        nameVi: String(rawBuff.nameVi || 'Bùa May Mắn'),
-        nameEn: String(rawBuff.nameEn || 'Luck Charm'),
-        bonusPct: Number(rawBuff.bonusPct) || 0,
-        remainingSpins: Math.max(0, Math.floor(Number(rawBuff.remainingSpins) || 0))
-      }
-    : null;
+  const rawBuff = raw.activeCharm !== undefined
+    ? raw.activeCharm
+    : (rawEco.activeCharm !== undefined ? rawEco.activeCharm : rawEco.luck_buff);
+  const activeCharm = normalizeActiveCharm(rawBuff);
+  const luck_buff = activeCharm ? { ...activeCharm } : null;
+  const ownedCharms = normalizeOwnedCharms(
+    raw.ownedCharms !== undefined ? raw.ownedCharms : rawEco.ownedCharms
+  );
 
   const rawSkill = raw.skill_tree && typeof raw.skill_tree === 'object' ? raw.skill_tree : {};
   const rawNodes = rawSkill.nodes && typeof rawSkill.nodes === 'object' ? rawSkill.nodes : {};
@@ -398,6 +435,8 @@ export function normalizePhaseBState(raw = {}, now = new Date()) {
   const economy = {
     tickets_x10: Math.max(0, Math.floor(Number(rawEco.tickets_x10) || 0)),
     luck_buff,
+    ownedCharms,
+    activeCharm,
     heart_potions: Math.max(0, Math.floor(Number(rawEco.heart_potions) || 0)),
     hearts: rawEco.hearts !== undefined && rawEco.hearts !== null
       ? Math.max(0, Math.min(maxHearts, Math.floor(Number(rawEco.hearts))))

@@ -24,41 +24,77 @@
 <body>
     <canvas id="confetti"></canvas>
 
-    <!-- Top Navigation Bar (Decluttered: [Brand Logo] [Gems] [Profile] [Hub Menu]) -->
-    <header class="top">
-        <div class="brand" id="logo">
+    <!-- Top Navigation Bar (Compact Icon-First Structure) -->
+    <header class="top spa-topbar">
+        <div class="brand" id="logo" role="button" tabindex="0" title="Về trang Gacha / Back to Gacha" aria-label="WAY — Who Are You (Back to Gacha)">
             <img src="assets/icons/iconbody.png" alt="WAY Logo" class="brand-logo-img">
             <div class="brand-text">
                 <h1 class="brand-title"><span class="brand-way">WAY</span><span class="brand-sep">·</span><span class="brand-full">Who Are You</span></h1>
                 <p class="sub brand-sub" data-i18n="subtitle">The Fate Gacha Game</p>
             </div>
         </div>
-        <div class="tools tools-decluttered">
-            <button class="ib ib-gems" id="btnGems" type="button" data-i18n-title="gemTip" title="Diamonds &amp; Gems — Click to claim Daily Bonus">💎 <span id="gemCount">1600</span></button>
-            <button class="ib ib-profile" id="btnProfile" type="button" data-i18n-title="profileTip">🧑 <span id="hdrProfileName">Profile</span></button>
-            <button class="ib ib-settings" id="btnSettings" type="button" data-i18n-title="setTip" title="Cài đặt / Settings" aria-label="Settings">⚙️</button>
-            <button class="ib ib-hub" id="btnHubMenu" type="button" aria-expanded="false" aria-controls="hubMenuPopover" title="Menu Trung Tâm / Hub Menu">☰ <span class="hdr-dot" id="hdrQuestDot" hidden></span></button>
-        </div>
-        <div class="hub-menu-popover" id="hubMenuPopover" hidden role="menu" aria-label="Hub Menu">
-            <div class="hub-menu-grid">
-                <button class="hub-tile" id="btnShop" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12l-1.5 11h-9L6 7zm3-3a3 3 0 0 1 6 0"/></svg><span>Shop</span></button>
-                <button class="hub-tile" id="btnSkillTree" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M7 9l5-4 5 4M6 15l6-4 6 4"/></svg><span>Skill Tree <b class="hdr-badge sp-badge" id="hdrSpBadge" hidden>0</b></span></button>
-                <button class="hub-tile" id="btnQuest" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v10H4zM12 10v10M2 7h20v3H2z"/></svg><span>Quests</span></button>
-                <button class="hub-tile" id="btnHubBadges" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.2 1 5.9L12 16.5 6.8 19.3l1-5.9-4.3-4.2 5.9-.9z"/></svg><span>Badges</span></button>
-                <button class="hub-tile" id="btnInv" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M5 10v9M9.5 10v9M14.5 10v9M19 10v9M3 10l9-6 9 6"/></svg><span>Inventory <b id="invCount">0</b></span></button>
-                <button class="hub-tile" id="btnHubMarket" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-5 4 4 7-7M14 9h6v6"/></svg><span>Market/Forge</span></button>
-                <button class="hub-tile" id="btnHubClash" type="button" role="menuitem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l6-6m10-10l-7 7M4 4l16 16"/></svg><span>Clash Arena</span></button>
-                <button class="hub-tile" id="btnLang" type="button" role="menuitem" data-i18n-title="langTip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span>EN</span></button>
-                <button class="hub-tile" id="btnTheme" type="button" role="menuitem" data-i18n-title="themeTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg><span>🌙</span></button>
-                <button class="hub-tile" id="btnSound" type="button" role="menuitem" data-i18n-title="soundTip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9v6h4l5 4V5L9 9H5zm11.5-2.5a6 6 0 0 1 0 11"/></svg><span>🔊</span></button>
-                <button class="hub-tile ib-admin" id="btnAdminPool" type="button" role="menuitem" hidden data-i18n-title="adminPoolTip" title="Open Admin Control Panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 7h7l-5.5 4.2L18.5 21 12 16.8 5.5 21l2-7.8L2 9h7z"/></svg><span>Admin Pool</span></button>
+
+        <div class="tools spa-tools-right" role="toolbar" aria-label="Main Utilities">
+            <button class="ib ib-gems topbar-util-btn" id="btnGems" type="button" data-i18n-title="gemTip" data-tooltip="Gems / Số dư" title="Diamonds &amp; Gems" aria-label="Diamonds and Gems">💎 <span id="gemCount">1600</span></button>
+
+            <button class="ib topbar-icon-btn" id="btnHome" type="button" data-spa-tab="gacha" data-tooltip="Trang chủ / Home" title="Trang chủ / Home" aria-label="Home">🏠</button>
+
+            <button class="ib topbar-icon-btn" id="btnShop" type="button" data-spa-tab="shop" data-tooltip="Cửa hàng / Shop" title="Cửa hàng / Shop" aria-label="Shop">🛒</button>
+
+            <button class="ib topbar-icon-btn" id="btnClash" type="button" data-spa-tab="clash" data-tooltip="Đấu trường / Clash" title="Đấu trường / Clash" aria-label="Clash Arena">⚔️</button>
+
+            <button class="ib topbar-icon-btn" id="btnQuests" type="button" data-tooltip="Nhiệm vụ &amp; Điểm danh / Quests" title="Nhiệm vụ &amp; Điểm danh / Quests" aria-label="Quests and Check-In">
+                <span aria-hidden="true">📋</span>
+                <span class="hdr-dot topbar-dot" id="hdrQuestDot" hidden></span>
+            </button>
+
+            <button class="ib ib-profile topbar-icon-btn topbar-avatar-btn" id="btnProfile" type="button" data-i18n-title="profileTip" data-tooltip="Hồ sơ / Profile" title="Your Profile" aria-label="Your Profile">
+                <span class="avatar-glyph" aria-hidden="true">👤</span>
+                <span id="hdrProfileName" class="sr-only">Profile</span>
+            </button>
+
+            <button class="ib ib-settings topbar-icon-btn" id="btnSettings" type="button" data-i18n-title="setTip" data-tooltip="Cài đặt / Settings" title="Settings" aria-label="Settings">⚙️</button>
+
+            <div class="hub-menu-wrap">
+                <button class="ib ib-hub topbar-icon-btn" id="btnHubMenu" type="button" aria-expanded="false" aria-haspopup="menu" aria-controls="hubMenuPopover" data-tooltip="Menu mở rộng / More" title="Menu" aria-label="More Menu">
+                    <span aria-hidden="true">☰</span>
+                    <b class="hdr-badge sp-badge topbar-sp-badge" id="hdrSpBadge" hidden>0</b>
+                </button>
+                <div class="hub-menu-popover" id="hubMenuPopover" role="menu" hidden>
+                    <button class="hub-tile" id="btnHubInventory" type="button" role="menuitem">
+                        <span class="hub-tile-ico" aria-hidden="true">📦</span>
+                        <span class="hub-tile-label" data-hub-label="inventory">Inventory (Kho đồ)</span>
+                        <b class="spa-pill" id="invCount">0</b>
+                    </button>
+                    <button class="hub-tile" id="btnHubAchievements" type="button" role="menuitem">
+                        <span class="hub-tile-ico" aria-hidden="true">🏆</span>
+                        <span class="hub-tile-label" data-hub-label="achievements">Thành tựu</span>
+                    </button>
+                    <button class="hub-tile" id="btnHubSkillTree" type="button" role="menuitem">
+                        <span class="hub-tile-ico" aria-hidden="true">🌳</span>
+                        <span class="hub-tile-label" data-hub-label="skillTree">Skill Tree</span>
+                        <b class="hdr-badge sp-badge" id="menuSpBadge" hidden>0</b>
+                    </button>
+                    <button class="hub-tile" id="btnHubGiftCode" type="button" role="menuitem">
+                        <span class="hub-tile-ico" aria-hidden="true">🎁</span>
+                        <span class="hub-tile-label" data-hub-label="giftCode">Gift Code</span>
+                    </button>
+                    <button class="hub-tile" id="btnHubHistory" type="button" role="menuitem">
+                        <span class="hub-tile-ico" aria-hidden="true">🕒</span>
+                        <span class="hub-tile-label" data-hub-label="history">Lịch sử Gacha</span>
+                    </button>
+                </div>
             </div>
+
+            <button class="ib ib-admin topbar-icon-btn" id="btnAdminPool" type="button" hidden data-i18n-title="adminPoolTip" data-tooltip="Admin Panel" title="Open Admin Control Panel" aria-label="Admin Control Panel">🛠️</button>
         </div>
     </header>
 
     <noscript><p style="text-align:center">This app needs JavaScript.</p></noscript>
 
-    <main>
+    <main id="spaMain">
+        <!-- ======================== TAB 1: GACHA ======================== -->
+        <section class="app-view is-active" id="gachaView" data-tab="gacha" aria-label="Gacha View">
         <!-- 2-Column Cartoon Dashboard -->
         <div class="dashboard-2col">
             <!-- Left Column: CS:GO Horizontal Roulette & Main Action -->
@@ -68,7 +104,7 @@
                     <!-- Big Vibrant SPIN 1X and SPIN 10X Cartoon Action Buttons -->
                     <div class="spin-actions">
                         <button class="pull pull-1x" id="pullBtn" type="button">
-              <span>🎲</span> <span data-i18n="pull1x">SPIN 1X</span>
+              <span>🎲</span> <span data-i18n="pull1x">SPIN 1X</span> <span class="cost-pill" id="spin1xCostBadge">130 💎</span>
             </button>
                         <button class="pull pull-10x" id="pull10xBtn" type="button">
               <span>⚡</span> <span data-i18n="pull10x">SPIN 10X</span> <span class="ticket-pill" id="ticketBadge">🎟️ 0</span>
@@ -343,7 +379,241 @@
                 </section>
             </div>
         </div>
+        </section>
+
+        <!-- ======================== TAB 2: INVENTORY (Kho đồ) ======================== -->
+        <section class="app-view" id="archiveView" data-tab="archive" hidden aria-label="Inventory View">
+            <div class="panel spa-panel">
+                <div class="spa-view-header">
+                    <div>
+                        <h2 data-i18n="invH">📦 Inventory — Kho đồ</h2>
+                        <p class="muted spa-view-sub" id="archiveSubtitle">Quản lý thẻ bài đã quay và vật phẩm (Bùa may mắn, Vé X10, Bình Hồi Tim).</p>
+                    </div>
+                </div>
+                <div class="museum-tabs spa-subtabs" role="tablist" aria-label="Inventory Sub-Tabs">
+                    <button class="pb-tab is-active" type="button" data-archive-tab="cards">🃏 Thẻ bài (Cards)</button>
+                    <button class="pb-tab" type="button" data-archive-tab="items">🧿 Vật phẩm (Items)</button>
+                </div>
+                <div id="invList" data-archive-panel="cards">
+                    <div class="muted" id="invStats"></div>
+                    <div class="inv-grid" id="invGrid"></div>
+                    <div class="dfoot">
+                        <button class="btn ghost" id="invClear" type="button" data-i18n="clearInv"></button>
+                    </div>
+                </div>
+                <div id="invItemsPanel" data-archive-panel="items" hidden>
+                    <div class="pb-summary-bar" id="invItemsSummaryBar"></div>
+                    <div class="charm-vault-active" id="charmVaultActive"></div>
+                    <div class="pb-grid charm-vault-grid" id="charmVaultGrid"></div>
+                </div>
+                <div id="invDetail" hidden></div>
+            </div>
+        </section>
+
+        <!-- ======================== ACHIEVEMENTS VIEW (Codex + Badges) ======================== -->
+        <section class="app-view" id="achievementsView" data-tab="achievements" hidden aria-label="Achievements View">
+            <div class="panel spa-panel">
+                <div class="spa-view-header">
+                    <div>
+                        <h2 id="achievementsTitle">🏆 Thành tựu &amp; Bộ sưu tập</h2>
+                        <p class="muted spa-view-sub" id="achievementsSubtitle">Theo dõi các bộ thẻ Codex và săn trọn bộ huy hiệu từ Bronze tới Secret.</p>
+                    </div>
+                </div>
+                <div class="museum-tabs spa-subtabs" role="tablist" aria-label="Achievements Sub-Tabs">
+                    <button class="pb-tab is-active" type="button" data-ach-tab="codex">📖 Bộ sưu tập (Codex)</button>
+                    <button class="pb-tab" type="button" data-ach-tab="badges">🏅 Huy hiệu (Badges)</button>
+                </div>
+                <div id="invCodex" data-ach-panel="codex"></div>
+                <div id="invBadges" data-ach-panel="badges" hidden></div>
+            </div>
+        </section>
+
+        <!-- ======================== HISTORY VIEW (Standalone Gacha Pull History) ======================== -->
+        <section class="app-view" id="historyView" data-tab="history" hidden aria-label="Gacha History View">
+            <div class="panel spa-panel">
+                <div class="spa-view-header">
+                    <div>
+                        <h2 id="historyTitle">🕒 Lịch sử Gacha</h2>
+                        <p class="muted spa-view-sub" id="historySubtitle">Thống kê tỉ lệ quay và lịch sử triệu hồi gần đây của bạn.</p>
+                    </div>
+                </div>
+                <div id="invHistory"></div>
+            </div>
+        </section>
+
+        <!-- ======================== SHOP VIEW (Standalone SPA) ======================== -->
+        <section class="app-view" id="shopView" data-tab="shop" hidden aria-label="Shop View">
+            <div class="panel spa-panel">
+                <div class="spa-hero-banner spa-hero-shop">
+                    <div class="spa-hero-copy">
+                        <h2 id="shopDlgTitle">🛒 Cửa Hàng Định Mệnh</h2>
+                        <p class="muted spa-view-sub">Mua Vé X10, Bùa May Mắn, Bình Hồi Tim, trang phục cho Lumi hoặc rèn &amp; bán thẻ.</p>
+                    </div>
+                    <div class="spa-hero-char" id="shopHeroChar" aria-hidden="true"></div>
+                </div>
+                <div class="pb-tabs spa-subtabs" role="tablist" aria-label="Shop Sub-Tabs">
+                    <button class="pb-tab is-active" type="button" data-shop-tab="items">🛍️ Quầy vật phẩm</button>
+                    <button class="pb-tab" type="button" data-shop-tab="market">⚒️ Chợ / Rèn &amp; Bán thẻ</button>
+                </div>
+                <div id="shopItemsPanel" data-shop-panel="items">
+                    <div class="pb-summary-bar" id="shopSummaryBar"></div>
+                    <div class="pb-grid" id="shopItemsGrid"></div>
+                    <h3 class="market-section-title" id="shopBotCosmeticsTitle">🤖 Thời trang &amp; Phụ kiện cho Lumi</h3>
+                    <div class="bot-shop-grid spa-bot-shop-grid" id="shopBotCosmeticsGrid"></div>
+                </div>
+                <div id="invMarket" data-shop-panel="market" hidden></div>
+            </div>
+        </section>
+
+        <!-- ======================== CLASH VIEW (Standalone SPA) ======================== -->
+        <section class="app-view" id="clashView" data-tab="clash" hidden aria-label="Clash Arena View">
+            <div class="panel spa-panel">
+                <div class="spa-hero-banner spa-hero-clash">
+                    <div class="spa-hero-copy">
+                        <h2>⚔️ Đấu Trường AI — Clash Arena</h2>
+                        <p class="muted spa-view-sub">Chọn 2 thẻ từ bộ sưu tập để bước vào màn đấu khẩu 3 hiệp đầy kịch tính và nhận thưởng Gems.</p>
+                    </div>
+                    <div class="spa-hero-char" id="clashHeroChar" aria-hidden="true"></div>
+                </div>
+                <div id="invClash"></div>
+            </div>
+        </section>
     </main>
+
+    <!-- Compact Modal: Quests & 7-Day Check-In -->
+    <dialog id="questDlg" class="pb-dialog way-compact-modal" aria-labelledby="questDlgTitle">
+        <div class="dhead">
+            <h2 id="questDlgTitle">📋 Điểm Danh &amp; Nhiệm Vụ</h2>
+            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
+        </div>
+        <div class="pb-tabs spa-subtabs" role="tablist" aria-label="Quest Tabs">
+            <button class="pb-tab is-active" type="button" data-quest-tab="checkin">📅 Điểm danh 7 ngày</button>
+            <button class="pb-tab" type="button" data-quest-tab="daily">☀️ Nhiệm vụ Ngày</button>
+            <button class="pb-tab" type="button" data-quest-tab="weekly">🗓️ Nhiệm vụ Tuần</button>
+        </div>
+        <div class="pb-tab-body" id="questTabContent"></div>
+    </dialog>
+
+    <!-- Compact Modal: RPG / PvP Skill Tree -->
+    <dialog id="skillTreeDlg" class="pb-dialog way-compact-modal skill-tree-modal" aria-labelledby="skillTreeDlgTitle">
+        <div class="dhead">
+            <h2 id="skillTreeDlgTitle">🌳 Cây Kỹ Năng (Skill Tree)</h2>
+            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
+        </div>
+        <div class="skill-status-strip" id="skillSummaryBar"></div>
+        <div class="skill-tracks-container" id="skillBranchesGrid"></div>
+    </dialog>
+
+    <!-- Compact Modal: Gift Code Redemption -->
+    <dialog id="giftCodeDlg" class="pb-dialog way-compact-modal gift-code-modal" aria-labelledby="giftCodeDlgTitle">
+        <div class="dhead">
+            <h2 id="giftCodeDlgTitle">🎁 Nhập Gift Code</h2>
+            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
+        </div>
+        <p class="muted gift-code-hint" id="giftCodeHint">Nhập mã quà tặng (không phân biệt hoa/thường) để nhận Gems, Vé X10, Bùa may mắn hoặc Bình Hồi Tim.</p>
+        <form id="giftCodeForm" class="gift-code-form" autocomplete="off">
+            <input id="giftCodeInput" class="gift-code-input" type="text" maxlength="40" placeholder="Ví dụ: WAY2026" aria-label="Gift Code">
+            <button id="btnRedeemGiftCode" class="btn" type="submit">🎁 Nhận quà</button>
+        </form>
+        <div id="giftCodeFeedback" class="gift-code-feedback" role="status" aria-live="polite" hidden></div>
+    </dialog>
+
+    <!-- Compact Modal: Settings Dialog -->
+    <dialog id="settingsDlg" class="way-compact-modal settings-modal" aria-labelledby="settingsDlgTitle">
+        <div class="dhead">
+            <h2 id="settingsDlgTitle" data-i18n="setH">⚙️ Cài đặt AI &amp; Âm thanh</h2>
+            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
+        </div>
+        <div class="settings-modal-body">
+            <div class="settings-quick-row" style="margin-bottom:10px">
+                <button class="btn ghost sm" id="btnLang" type="button" data-i18n-title="langTip">🌐 VI / EN</button>
+                <button class="btn ghost sm" id="btnTheme" type="button" data-i18n-title="themeTip">🌙 Dark / Light</button>
+                <button class="btn ghost sm" id="btnSound" type="button" data-i18n-title="soundTip">🔊 Âm thanh</button>
+            </div>
+
+            <label for="sProv" data-i18n="provider">Nhà cung cấp AI</label>
+            <select id="sProv">
+                <option value="gemini" selected>Google Gemini (Default)</option>
+                <option value="openai">OpenAI (ChatGPT)</option>
+                <option value="claude">Anthropic Claude</option>
+            </select>
+
+            <label for="sKey" data-i18n="keyL">Khóa API</label>
+            <div class="key-field-wrap">
+                <input id="sKey" type="password" autocomplete="off" spellcheck="false" placeholder="Nhập API Key của bạn...">
+                <button class="key-eye-btn" id="btnToggleKey" type="button" title="Hiển thị / Ẩn khóa API">👁️</button>
+            </div>
+            <div class="api-link-badge" id="sKeyHelp"></div>
+            <p class="muted" data-i18n="keyNote"></p>
+
+            <label for="sModel" data-i18n="modelL">Mô hình AI</label>
+            <select id="sModel"></select>
+            <div class="model-rec-box" id="sModelRec"></div>
+
+            <label for="sVol" data-i18n="volume">Âm lượng</label>
+            <input id="sVol" type="range" min="0" max="100" value="60">
+
+            <div class="settings-toggle-group">
+                <label class="settings-toggle-row" for="sLowFx">
+                    <span>Chế độ Mượt / Giảm hiệu ứng (Low-FX)</span>
+                    <input id="sLowFx" type="checkbox">
+                </label>
+                <label class="settings-toggle-row" for="sMythicPulse">
+                    <span data-i18n="mythicPulseL">Nhịp theo nhạc thẻ Mythic (Mythic Beat Pulse)</span>
+                    <input id="sMythicPulse" type="checkbox" checked>
+                </label>
+                <label class="settings-toggle-row" for="sBgmEnabled">
+                    <span data-i18n="bgmEnabledL">Nhạc nền (Background Music)</span>
+                    <input id="sBgmEnabled" type="checkbox" checked>
+                </label>
+                <label class="settings-toggle-row" for="sBotEnabled">
+                    <span>Trợ lý đồng hành (Companion Bot)</span>
+                    <input id="sBotEnabled" type="checkbox" checked>
+                </label>
+                <label class="settings-toggle-row" for="sBotIntervention">
+                    <span>Bot can thiệp cốt truyện (Story Intervention)</span>
+                    <input id="sBotIntervention" type="checkbox" checked>
+                </label>
+                <label class="settings-toggle-row" for="sBotDance">
+                    <span>Bot nhảy theo nhạc (Audio-Reactive Dance)</span>
+                    <input id="sBotDance" type="checkbox" checked>
+                </label>
+                <label class="settings-toggle-row" for="sBotRoaming">
+                    <span>Bot tự do dạo chơi (Free Roaming)</span>
+                    <input id="sBotRoaming" type="checkbox" checked>
+                </label>
+                <label class="settings-toggle-row" for="sBotProactive">
+                    <span>Hội thoại chủ động (Proactive Dialogue)</span>
+                    <input id="sBotProactive" type="checkbox" checked>
+                </label>
+            </div>
+
+            <div class="settings-quick-row" style="margin-top:10px;justify-content:space-between;align-items:center">
+                <span class="profile-uid-status" id="settingsActiveUid" style="margin:0">Active ID: —</span>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn ghost sm" id="btnResetBotPos" type="button">↺ Reset Lumi</button>
+                    <button class="btn ghost sm" id="btnOpenProfileFromSettings" type="button">👤 Hồ sơ</button>
+                </div>
+            </div>
+        </div>
+        <div class="dfoot">
+            <button class="btn ghost" id="sClear" type="button" data-i18n="clearKey">Xóa khóa API</button>
+            <button class="btn" id="sSave" type="button" data-i18n="save">Lưu cài đặt</button>
+        </div>
+    </dialog>
+
+    <!-- Charm Vault Rule 1A Confirmation Dialog (Stack / Replace) -->
+    <dialog id="charmConfirmDlg" class="way-confirm-dialog">
+        <div class="dhead">
+            <h2 id="charmConfirmTitle">🧿 Kích hoạt Bùa</h2>
+            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
+        </div>
+        <p class="way-confirm-text" id="charmConfirmText"></p>
+        <div class="way-dialog-actions">
+            <button class="btn ghost" id="btnCharmCancel" type="button">Hủy</button>
+            <button class="btn" id="btnCharmConfirm" type="button">Xác nhận</button>
+        </div>
+    </dialog>
 
     <footer data-i18n="footer"></footer>
 
@@ -393,86 +663,7 @@
         </div>
     </dialog>
 
-    <!-- Settings Dialog (Multi-Provider AI & Model Helper) -->
-    <dialog id="settingsDlg" class="settings-dialog">
-        <div class="dhead">
-            <h2 data-i18n="setH">⚙️ Cài đặt AI &amp; Âm thanh</h2>
-            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
-        </div>
-        <label for="sProv" data-i18n="provider">Nhà cung cấp AI</label>
-        <select id="sProv">
-      <option value="gemini" selected>Google Gemini (Default)</option>
-      <option value="openai">OpenAI (ChatGPT)</option>
-      <option value="claude">Anthropic Claude</option>
-    </select>
-        <label for="sKey" data-i18n="keyL">Khóa API</label>
-        <div class="key-field-wrap">
-            <input id="sKey" type="password" autocomplete="off" spellcheck="false" placeholder="Nhập API Key của bạn...">
-            <button class="key-eye-btn" id="btnToggleKey" type="button" title="Hiển thị / Ẩn khóa API">👁️</button>
-        </div>
-        <div class="api-link-badge" id="sKeyHelp"></div>
-        <p class="muted" data-i18n="keyNote"></p>
-        <label for="sModel" data-i18n="modelL">Mô hình AI</label>
-        <select id="sModel"></select>
-        <div class="model-rec-box" id="sModelRec"></div>
-        <label for="sVol" data-i18n="volume"></label>
-        <input id="sVol" type="range" min="0" max="100" value="60">
-        <div class="settings-toggle-group">
-            <label class="settings-toggle-row" for="sMythicPulse">
-                <span data-i18n="mythicPulseL">Nhịp theo nhạc thẻ Mythic (Mythic Beat Pulse)</span>
-                <input id="sMythicPulse" type="checkbox" checked>
-            </label>
-            <label class="settings-toggle-row" for="sBgmEnabled">
-                <span data-i18n="bgmEnabledL">Nhạc nền (Background Music)</span>
-                <input id="sBgmEnabled" type="checkbox" checked>
-            </label>
-            <label class="settings-toggle-row" for="sBotEnabled">
-                <span>Trợ lý đồng hành (Companion Bot)</span>
-                <input id="sBotEnabled" type="checkbox" checked>
-            </label>
-            <label class="settings-toggle-row" for="sBotIntervention">
-                <span>Bot can thiệp cốt truyện (Story Intervention)</span>
-                <input id="sBotIntervention" type="checkbox" checked>
-            </label>
-            <label class="settings-toggle-row" for="sBotDance">
-                <span>Bot nhảy theo nhạc (Audio-Reactive Dance)</span>
-                <input id="sBotDance" type="checkbox" checked>
-            </label>
-            <label class="settings-toggle-row" for="sLowFx">
-                <span>Chế độ Mượt / Giảm hiệu ứng (Low-FX)</span>
-                <input id="sLowFx" type="checkbox">
-            </label>
-        </div>
-        <div class="dfoot">
-            <button class="btn ghost" id="sClear" type="button" data-i18n="clearKey"></button>
-            <button class="btn" id="sSave" type="button" data-i18n="save"></button>
-        </div>
-    </dialog>
-
-    <!-- Museum of Curiosities Dialog -->
-    <dialog id="invDlg" class="phaseb-wide-dlg">
-        <div class="dhead">
-            <h2 data-i18n="invH"></h2>
-            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
-        </div>
-        <div class="museum-tabs" role="tablist" aria-label="Museum Tabs">
-            <button class="pb-tab is-active" type="button" data-museum-tab="collection">🏛️ Bộ sưu tập</button>
-            <button class="pb-tab" type="button" data-museum-tab="market">⚒️ Chợ / Rèn</button>
-            <button class="pb-tab" type="button" data-museum-tab="codex">📖 Sổ tay (Codex)</button>
-            <button class="pb-tab" type="button" data-museum-tab="clash">⚔️ Đấu Khẩu</button>
-        </div>
-        <div id="invList" data-museum-panel="collection">
-            <div class="muted" id="invStats"></div>
-            <div class="inv-grid" id="invGrid"></div>
-            <div class="dfoot">
-                <button class="btn ghost" id="invClear" type="button" data-i18n="clearInv"></button>
-            </div>
-        </div>
-        <div id="invMarket" data-museum-panel="market" hidden></div>
-        <div id="invCodex" data-museum-panel="codex" hidden></div>
-        <div id="invClash" data-museum-panel="clash" hidden></div>
-        <div id="invDetail" hidden></div>
-    </dialog>
+    <!-- Utility Modal Dialogs (Profile, Multi-Pull, Export, Admin, Confirmations) -->
 
     <!-- Multi-Pull 10X Result Dialog -->
     <dialog id="multiPullDlg">
@@ -671,11 +862,11 @@
     <!-- Floating Button to Reopen Minimized Story -->
     <button id="btnReopenStory" class="floating-story-reopen" type="button" hidden>📖 Mở lại cốt truyện</button>
 
-    <!-- Companion Bot v2.0 (Bottom-left, collapsed 48px circular glass button by default) -->
-    <aside id="companionBot" class="companion-bot" aria-label="Companion Bot">
+    <!-- Companion Bot v2.1 — Lumi (Global Draggable Floating Widget) -->
+    <aside id="companionBot" class="companion-bot mood-idle" data-personality="hype" aria-label="Companion Bot Lumi">
         <div class="bot-notes" aria-hidden="true"><span>♪</span><span>♫</span></div>
         <div class="bot-panel" id="botPanel" hidden>
-            <div class="bot-panel-head">
+            <div class="bot-panel-head" id="botDragHandle" title="Kéo để di chuyển Lumi">
                 <div class="bot-head-left">
                     <div id="botHeaderAvatar" class="bot-head-avatar"></div>
                     <div class="bot-head-info">
@@ -686,7 +877,10 @@
                         </div>
                     </div>
                 </div>
-                <button id="botCloseBtn" class="ib close-btn sm" type="button" aria-label="Thu gọn Bot">−</button>
+                <div class="bot-head-actions">
+                    <button id="botClearChatBtn" class="ib close-btn sm" type="button" title="Xóa lịch sử chat" aria-label="Xóa lịch sử chat">🗑</button>
+                    <button id="botCloseBtn" class="ib close-btn sm" type="button" aria-label="Thu gọn Bot">−</button>
+                </div>
             </div>
             <div class="bot-tabs" role="tablist">
                 <button class="bot-tab is-active" type="button" data-bot-tab="chat">💬 Chat</button>
@@ -695,7 +889,8 @@
             </div>
             <div class="bot-tab-body" id="botTabBody"></div>
         </div>
-        <button id="botFabBtn" class="bot-fab-btn" type="button" aria-expanded="false" title="Mở Companion Bot">
+        <div class="bot-proactive-toast" id="botProactiveToast" hidden role="status" aria-live="polite"></div>
+        <button id="botFabBtn" class="bot-fab-btn" type="button" aria-expanded="false" title="Mở / kéo Companion Bot Lumi">
             <span id="botFabAvatar" class="bot-fab-avatar"></span>
         </button>
     </aside>
@@ -731,15 +926,6 @@
     </div>
     <button id="bgmPill" class="bgm-pill bgm-circle-btn" type="button" title="Mở trình phát nhạc nền" aria-label="Mở trình phát nhạc nền">♫</button>
 
-    <!-- AI Clash Arena Standalone Dialog -->
-    <dialog id="clashDlg" class="phaseb-wide-dlg">
-        <div class="dhead">
-            <h2>⚔️ AI Clash Arena — Đấu Khẩu 2 Thẻ</h2>
-            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
-        </div>
-        <div id="clashDlgBody"></div>
-    </dialog>
-
     <!-- Clash Pre-Generation Confirmation Dialog -->
     <dialog id="clashConfirmDlg" class="way-confirm-dialog">
         <div class="dhead">
@@ -752,41 +938,6 @@
             <button class="btn ghost" id="btnClashConfirmSettings" type="button">⚙️ Đổi mô hình / API</button>
             <button class="btn ghost" id="btnClashConfirmOffline" type="button">🎮 Chạy bản Offline nhanh</button>
         </div>
-    </dialog>
-
-    <!-- Phase B: Shop Dialog -->
-    <dialog id="shopDlg" class="phaseb-dlg">
-        <div class="dhead">
-            <h2 id="shopDlgTitle">🛒 Cửa Hàng Định Mệnh</h2>
-            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
-        </div>
-        <div class="pb-summary-bar" id="shopSummaryBar"></div>
-        <div class="pb-grid" id="shopItemsGrid"></div>
-    </dialog>
-
-    <!-- Phase B: Skill Tree Dialog -->
-    <dialog id="skillTreeDlg" class="phaseb-dlg">
-        <div class="dhead">
-            <h2 id="skillTreeDlgTitle">🌳 Cây Kỹ Năng (Skill Tree)</h2>
-            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
-        </div>
-        <div class="pb-summary-bar" id="skillSummaryBar"></div>
-        <div class="skill-grid" id="skillBranchesGrid"></div>
-    </dialog>
-
-    <!-- Phase B: Retention Quests Dialog (Check-In / Daily / Weekly) -->
-    <dialog id="questDlg" class="phaseb-dlg">
-        <div class="dhead">
-            <h2 id="questDlgTitle">🎁 Điểm Danh &amp; Nhiệm Vụ</h2>
-            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
-        </div>
-        <div class="pb-tabs" role="tablist" aria-label="Quest Tabs">
-            <button class="pb-tab is-active" type="button" data-quest-tab="checkin">📅 Điểm danh 7 ngày</button>
-            <button class="pb-tab" type="button" data-quest-tab="daily">☀️ Nhiệm vụ Ngày</button>
-            <button class="pb-tab" type="button" data-quest-tab="weekly">🗓️ Nhiệm vụ Tuần</button>
-            <button class="pb-tab" type="button" data-quest-tab="badges">🏅 Huy hiệu</button>
-        </div>
-        <div class="pb-tab-body" id="questTabContent"></div>
     </dialog>
 
     <!-- Toast Notification -->

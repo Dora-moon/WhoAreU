@@ -69,6 +69,28 @@ export const BOT_ITEMS = [
     descVi: 'Ngọn lửa huyền thoại bùng cháy trên đỉnh đầu.',
     descEn: 'A mythic blaze curling into a living crown.'
   },
+  {
+    id: 'hair_wizard_hat',
+    slot: 'hair',
+    nameVi: 'Mũ Pháp Sư Ánh Sao',
+    nameEn: 'Starlight Wizard Hat',
+    rarity: 'rare',
+    priceGems: 290,
+    priceDust: 100,
+    descVi: 'Chiếc mũ phù thủy chóp nhọn điểm sao vàng.',
+    descEn: 'A pointed mage hat dotted with golden stars.'
+  },
+  {
+    id: 'hair_twin_buns',
+    slot: 'hair',
+    nameVi: 'Tóc Búi Đôi Đáng Yêu',
+    nameEn: 'Chibi Twin Buns',
+    rarity: 'common',
+    priceGems: 140,
+    priceDust: 45,
+    descVi: 'Hai búi tóc tròn xinh phong cách chibi.',
+    descEn: 'Playful rounded double buns for Lumi.'
+  },
 
   // ---- OUTFIT (4 items) ----
   {
@@ -115,6 +137,28 @@ export const BOT_ITEMS = [
     priceDust: 250,
     descVi: 'Lễ phục tối thượng chạm vàng của định mệnh.',
     descEn: 'Sovereign gold-plated regalia of the Arcana.'
+  },
+  {
+    id: 'outfit_adventurer',
+    slot: 'outfit',
+    nameVi: 'Áo Nhà Thám Hiểm',
+    nameEn: 'Adventurer Tunic',
+    rarity: 'common',
+    priceGems: 160,
+    priceDust: 55,
+    descVi: 'Trang phục da nhẹ với khăn choàng xanh năng động.',
+    descEn: 'Light traveler tunic with a bright cyan scarf.'
+  },
+  {
+    id: 'outfit_royal_suit',
+    slot: 'outfit',
+    nameVi: 'Lễ Phục Hoàng Gia',
+    nameEn: 'Royal Sovereign Coat',
+    rarity: 'rare',
+    priceGems: 350,
+    priceDust: 120,
+    descVi: 'Áo khoác cổ cao viền vàng sang trọng.',
+    descEn: 'Tailored royal coat trimmed in shining gold.'
   },
 
   // ---- ACCESSORY (6 items) ----
@@ -184,6 +228,28 @@ export const BOT_ITEMS = [
     priceDust: 200,
     descVi: 'Cuốn cổ thư tự động lật trang bên cạnh.',
     descEn: 'An ancient grimoire orbiting quietly nearby.'
+  },
+  {
+    id: 'acc_gold_headphones',
+    slot: 'accessory',
+    nameVi: 'Tai Nghe Vàng Gold',
+    nameEn: 'Golden Headphones',
+    rarity: 'rare',
+    priceGems: 250,
+    priceDust: 85,
+    descVi: 'Tai nghe beat chất lừ phát sáng khi nghe nhạc.',
+    descEn: 'Sleek golden studio headphones glowing to the beat.'
+  },
+  {
+    id: 'acc_round_glasses',
+    slot: 'accessory',
+    nameVi: 'Kính Tròn Học Giả',
+    nameEn: 'Scholar Glasses',
+    rarity: 'common',
+    priceGems: 110,
+    priceDust: 35,
+    descVi: 'Gọng kính tròn tri thức đầy đáng yêu.',
+    descEn: 'Cute round wireframe scholar glasses.'
   },
 
   // ---- EFFECT (6 items) ----
@@ -260,6 +326,30 @@ export const BOT_ITEMS = [
     descVi: 'Vòng tinh vân xoay tròn chuẩn thần thoại.',
     descEn: 'A rotating astral ring of mythic energy.'
   },
+  {
+    id: 'fx_cyan_aura',
+    slot: 'effect',
+    nameVi: 'Hào Quang Cyan',
+    nameEn: 'Cyan Aura',
+    rarity: 'rare',
+    priceGems: 270,
+    priceDust: 90,
+    cssClass: 'fx-arc',
+    descVi: 'Vòng năng lượng xanh dương dịu mắt quanh Lumi.',
+    descEn: 'Soothing radiant cyan aura circling Lumi.'
+  },
+  {
+    id: 'fx_floating_stars',
+    slot: 'effect',
+    nameVi: 'Sao Bay Lấp Lánh',
+    nameEn: 'Floating Stars',
+    rarity: 'rare',
+    priceGems: 310,
+    priceDust: 105,
+    cssClass: 'fx-sparkle',
+    descVi: 'Những ngôi sao vàng nhỏ xoay quanh nhân vật.',
+    descEn: 'Tiny golden stars floating gracefully nearby.'
+  },
 
   // ---- PALETTE (4 items) ----
   {
@@ -310,6 +400,30 @@ export const BOT_ITEMS = [
     colors: { primary: '#4a1d34', glow: '#f472b6', eye: '#fbcfe8' },
     descVi: 'Sắc hồng phấn ngọt ngào đầy mộng mơ.',
     descEn: 'Soft blossom plum with pastel pink glow.'
+  },
+  {
+    id: 'pal_ocean_cyan',
+    slot: 'palette',
+    nameVi: 'Xanh Đại Dương',
+    nameEn: 'Ocean Cyan',
+    rarity: 'common',
+    priceGems: 140,
+    priceDust: 50,
+    colors: { primary: '#13314a', glow: '#38bdf8', eye: '#e0f2fe' },
+    descVi: 'Tông xanh biển sâu trong trẻo mát mắt.',
+    descEn: 'Deep ocean blue paired with crisp sky cyan.'
+  },
+  {
+    id: 'pal_sunset_gold',
+    slot: 'palette',
+    nameVi: 'Hoàng Hôn Vàng',
+    nameEn: 'Sunset Gold',
+    rarity: 'rare',
+    priceGems: 240,
+    priceDust: 85,
+    colors: { primary: '#3d1c3d', glow: '#fb923c', eye: '#fde047' },
+    descVi: 'Sắc tím cam rực rỡ của buổi chiều hoàng hôn.',
+    descEn: 'Warm plum and sunset amber with bright gold eyes.'
   },
 
   // ---- FACE (6 items) ----
@@ -385,6 +499,30 @@ export const BOT_ITEMS = [
     expr: 'sleepy',
     descVi: 'Đôi mắt lim dim dễ thương lúc nửa đêm.',
     descEn: 'Cozy late-night half-lidded eyes.'
+  },
+  {
+    id: 'face_blush',
+    slot: 'face',
+    nameVi: 'Má Hồng Vui Vẻ',
+    nameEn: 'Rosy Smile',
+    rarity: 'common',
+    priceGems: 120,
+    priceDust: 40,
+    expr: 'blush',
+    descVi: 'Nụ cười ấm áp kèm đôi má ửng hồng.',
+    descEn: 'A warm grin with cute rosy cheeks.'
+  },
+  {
+    id: 'face_surprised',
+    slot: 'face',
+    nameVi: 'Ngạc Nhiên Tròn Xoe',
+    nameEn: 'Wide-Eyed Surprise',
+    rarity: 'rare',
+    priceGems: 160,
+    priceDust: 55,
+    expr: 'surprised',
+    descVi: 'Đôi mắt mở to đầy bất ngờ trước thẻ hiếm!',
+    descEn: 'Wide amazed eyes for unexpected twists.'
   }
 ];
 

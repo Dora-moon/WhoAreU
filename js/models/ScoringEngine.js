@@ -342,8 +342,8 @@ function countriesMatch(candCountry, filterCountry) {
   const f = String(filterCountry || '').trim().toLowerCase();
   if (!c || !f) return false;
   if (c === f) return true;
-  const fKws = getCountryKeywords(filterCountry);
-  const cKws = getCountryKeywords(candCountry);
+  const fKws = getCountryKeywords(filterCountry).filter(Boolean);
+  const cKws = getCountryKeywords(candCountry).filter(Boolean);
   return fKws.includes(c) || cKws.includes(f);
 }
 
@@ -451,6 +451,7 @@ export function scoreCandidatesBatch(candidates, userInputs) {
  * @param {Object} [options={}] - Optional { excludeKeys: Set|Array, backfillPool: Array }
  */
 export function filterAndRankCandidates(candidates, userInputs, minSurvivors = 25, options = {}) {
+  const safeInputs = (userInputs && typeof userInputs === 'object') ? userInputs : {};
   const excludeSet = new Set();
   if (options && options.excludeKeys) {
     for (const k of options.excludeKeys) {
@@ -458,17 +459,17 @@ export function filterAndRankCandidates(candidates, userInputs, minSurvivors = 2
     }
   }
 
-  const getKey = c => c && (c.char_key ?? c.pageid ?? c.title ?? c.name);
+  const getKey = c => (c && typeof c === 'object') ? (c.char_key ?? c.pageid ?? c.title ?? c.name) : null;
   const isUnseen = c => {
     const k = getKey(c);
-    if (k == null) return false;
+    if (k == null || k === '') return false;
     return !excludeSet.has(String(k));
   };
 
-  const primaryList = Array.isArray(candidates) ? candidates : [];
-  const scored = scoreCandidatesBatch(primaryList, userInputs);
+  const primaryList = Array.isArray(candidates) ? candidates.filter(c => c && typeof c === 'object') : [];
+  const scored = scoreCandidatesBatch(primaryList, safeInputs);
   const passing = scored
-    .filter(c => c._eval?.pass && c._eval.score >= 30 && isUnseen(c))
+    .filter(c => c && c._eval?.pass && c._eval.score >= 30 && isUnseen(c))
     .sort((a, b) => (b._eval?.score || 0) - (a._eval?.score || 0));
 
   if (passing.length >= minSurvivors) {
@@ -482,16 +483,17 @@ export function filterAndRankCandidates(candidates, userInputs, minSurvivors = 2
   const backfillCandidates = [];
   for (const c of scored) {
     const k = getKey(c);
-    if (k != null && !usedKeys.has(String(k)) && isUnseen(c)) {
+    if (k != null && k !== '' && !usedKeys.has(String(k)) && isUnseen(c)) {
       backfillCandidates.push(c);
     }
   }
 
   if (options && Array.isArray(options.backfillPool) && options.backfillPool.length) {
-    const extraScored = scoreCandidatesBatch(options.backfillPool, userInputs);
+    const extraClean = options.backfillPool.filter(c => c && typeof c === 'object');
+    const extraScored = scoreCandidatesBatch(extraClean, safeInputs);
     for (const c of extraScored) {
       const k = getKey(c);
-      if (k != null && !usedKeys.has(String(k)) && isUnseen(c)) {
+      if (k != null && k !== '' && !usedKeys.has(String(k)) && isUnseen(c)) {
         backfillCandidates.push(c);
       }
     }
@@ -502,7 +504,9 @@ export function filterAndRankCandidates(candidates, userInputs, minSurvivors = 2
 
   for (const c of backfillCandidates) {
     if (result.length >= minSurvivors) break;
-    const k = String(getKey(c));
+    const rawKey = getKey(c);
+    if (rawKey == null || rawKey === '') continue;
+    const k = String(rawKey);
     if (usedKeys.has(k)) continue;
     usedKeys.add(k);
     if (c._eval && c._eval.isCountryMismatch) {

@@ -618,35 +618,129 @@ export class CardView {
     }
 
     // Mount collapsible Personal Recipe Note section on the Result Card
-    if (this.rcard && typeof this.rcard.querySelector === 'function' && typeof this.buildRecipeNoteSection === 'function') {
-      const prevNote = this.rcard.querySelector('.recipe-note-section');
-      if (prevNote) prevNote.remove();
-      const noteEl = this.buildRecipeNoteSection({
-        cardId: card.card_id || card.id || null,
-        card,
-        recipeNote: card.recipe_note || '',
-        recipeFilters: card.recipe_filters || {},
-        profileModel
-      });
-      if (noteEl && typeof this.rcard.appendChild === 'function') {
-        this.rcard.appendChild(noteEl);
+    try {
+      if (this.rcard && typeof this.rcard.querySelector === 'function' && typeof this.buildRecipeNoteSection === 'function') {
+        const prevNote = this.rcard.querySelector('.recipe-note-section');
+        if (prevNote && typeof prevNote.remove === 'function') prevNote.remove();
+        const safeNote = (card && typeof card.recipe_note === 'string') ? card.recipe_note : '';
+        const safeFilters = (card && card.recipe_filters && typeof card.recipe_filters === 'object' && !Array.isArray(card.recipe_filters))
+          ? card.recipe_filters
+          : {};
+        const noteEl = this.buildRecipeNoteSection({
+          cardId: (card && (card.card_id || card.id)) || null,
+          card,
+          recipeNote: safeNote,
+          recipeFilters: safeFilters,
+          profileModel
+        });
+        if (noteEl && typeof this.rcard.appendChild === 'function') {
+          this.rcard.appendChild(noteEl);
+        }
       }
+    } catch (err) {
+      console.warn('[CardView] recipe note mount skipped:', err);
     }
 
     this.resultSection.hidden = false;
     this.resultSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
-  _formatRecipeFilterSummary(filters, isVi) {
-    const f = (filters && typeof filters === 'object') ? filters : {};
-    const parts = [];
-    if (f.universe) parts.push(`${isVi ? 'Vũ trụ' : 'Universe'}: ${f.universe}`);
-    if (f.country) parts.push(`${isVi ? 'Quốc gia' : 'Country'}: ${f.country}`);
-    if (f.gender) parts.push(`${isVi ? 'Giới tính' : 'Gender'}: ${f.gender}`);
-    if (f.era != null && f.era !== '') parts.push(`${isVi ? 'Thời đại' : 'Era'}: ${f.era}`);
-    if (f.religion) parts.push(`${isVi ? 'Tôn giáo' : 'Religion'}: ${f.religion}`);
-    if (f.hobby) parts.push(`${isVi ? 'Sở thích' : 'Hobby'}: ${f.hobby}`);
-    return parts.join(' · ') || (isVi ? 'Chưa có bộ lọc đã lưu.' : 'No saved filters.');
+  _resolveRecipeFilterLabels(filters, profileModel = null) {
+    const f = (filters && typeof filters === 'object' && !Array.isArray(filters)) ? filters : {};
+    const safeStr = v => {
+      if (v === undefined || v === null) return '';
+      if (typeof v === 'object') return '';
+      const s = String(v).trim();
+      if (!s || s === 'undefined' || s === 'null' || s === '[object Object]') return '';
+      return s;
+    };
+
+    const universeMap = {
+      historical: 'Lịch sử thực tế',
+      fictional: 'Thế giới giả tưởng',
+      multiverse: 'Đa vũ trụ'
+    };
+    const genderMap = {
+      any: 'Bất kỳ',
+      male: 'Nam',
+      female: 'Nữ',
+      helicopter: 'Trực thăng Apache',
+      washer: 'Máy giặt cổ',
+      alien: 'Thực thể ngoài hành tinh',
+      toaster: 'Máy nướng bánh có ý thức',
+      printer: 'Máy in bị ma ám'
+    };
+    const ethnicityMap = {
+      any: 'Bất kỳ',
+      jewish: 'Người Do Thái',
+      austrian: 'Người Áo',
+      german: 'Người Đức',
+      han: 'Người Hán',
+      slavic: 'Người Slav',
+      anglo_saxon: 'Người Anglo-Saxon',
+      roman_italic: 'Người La Mã / Ý',
+      custom: 'Tùy chỉnh'
+    };
+    const religionMap = {
+      any: 'Bất kỳ',
+      christianity: 'Công giáo / Thiên Chúa giáo',
+      islam: 'Hồi giáo',
+      buddhism: 'Phật giáo',
+      judaism: 'Do Thái giáo',
+      atheist: 'Vô thần / Triết học',
+      polytheism: 'Đa thần / Thần thoại'
+    };
+
+    const rawUniverse = safeStr(f.universe);
+    const universe = rawUniverse ? (universeMap[rawUniverse.toLowerCase()] || rawUniverse) : 'Bất kỳ';
+
+    const rawCountry = safeStr(f.country);
+    let country = 'Bất kỳ';
+    if (rawCountry && rawCountry.toLowerCase() !== 'any') {
+      if (profileModel && typeof profileModel.getCountryLabel === 'function') {
+        const lbl = profileModel.getCountryLabel(rawCountry, 'vi');
+        country = safeStr(lbl) || rawCountry;
+      } else {
+        country = rawCountry;
+      }
+    }
+
+    const rawGender = safeStr(f.gender || f.tgender || f.tGender);
+    const gender = rawGender ? (genderMap[rawGender.toLowerCase()] || rawGender) : 'Bất kỳ';
+
+    const rawEthnicity = safeStr(f.ethnicityCustom || f.ethnicity);
+    const ethnicity = rawEthnicity ? (ethnicityMap[rawEthnicity.toLowerCase()] || rawEthnicity) : 'Bất kỳ';
+
+    const rawEra = f.era ?? f.eraYear ?? f.selectedMinYear ?? '';
+    const eraStr = safeStr(rawEra);
+    let era = 'Bất kỳ';
+    if (eraStr && eraStr.toLowerCase() !== 'any') {
+      era = /^\d+$/.test(eraStr) ? `Từ năm ${eraStr}` : eraStr;
+    }
+
+    const rawReligion = safeStr(f.religion);
+    const religion = rawReligion ? (religionMap[rawReligion.toLowerCase()] || rawReligion) : 'Bất kỳ';
+
+    const rawSkin = safeStr(f.skinTone || f.skin);
+    const skinTone = (rawSkin && rawSkin.toLowerCase() !== 'any') ? rawSkin : 'Bất kỳ';
+
+    const rawHobby = safeStr(f.hobby || f.hobbies || f.trait);
+    const hobby = (rawHobby && rawHobby.toLowerCase() !== 'any') ? rawHobby : 'Không có';
+
+    return { universe, country, gender, ethnicity, era, religion, skinTone, hobby };
+  }
+
+  formatDefaultRecipeNote(filters, profileModel = null) {
+    const l = this._resolveRecipeFilterLabels(filters, profileModel);
+    return `Công thức quay: Vũ trụ: ${l.universe} | Quốc gia: ${l.country} | Giới tính: ${l.gender} | Dân tộc: ${l.ethnicity} | Giai đoạn: ${l.era} | Tôn giáo: ${l.religion} | Màu da: ${l.skinTone} | Sở thích: ${l.hobby}\nMẹo thêm: `;
+  }
+
+  _formatRecipeFilterSummary(filters, isVi, profileModel = null) {
+    const l = this._resolveRecipeFilterLabels(filters, profileModel);
+    if (isVi) {
+      return `Vũ trụ: ${l.universe} · Quốc gia: ${l.country} · Giới tính: ${l.gender} · Dân tộc: ${l.ethnicity} · Giai đoạn: ${l.era} · Tôn giáo: ${l.religion} · Màu da: ${l.skinTone} · Sở thích: ${l.hobby}`;
+    }
+    return `Universe: ${l.universe} · Country: ${l.country} · Gender: ${l.gender} · Ethnicity: ${l.ethnicity} · Era: ${l.era} · Religion: ${l.religion} · Skin: ${l.skinTone} · Hobby: ${l.hobby}`;
   }
 
   buildRecipeNoteSection({ entry = null, card = null, cardId = null, recipeNote = '', recipeFilters = {}, profileModel = null, initiallyOpen = false } = {}) {
@@ -658,6 +752,16 @@ export class CardView {
     const effectiveFilters = (recipeFilters && Object.keys(recipeFilters).length)
       ? recipeFilters
       : (entry && entry.recipe_filters) || (card && card.recipe_filters) || {};
+
+    const existingRaw = (recipeNote !== undefined && recipeNote !== null && String(recipeNote).trim() !== '')
+      ? String(recipeNote)
+      : (entry && typeof entry.recipe_note === 'string' && entry.recipe_note.trim() !== '')
+        ? entry.recipe_note
+        : (card && typeof card.recipe_note === 'string' && card.recipe_note.trim() !== '')
+          ? card.recipe_note
+          : '';
+
+    const getDefaultFormula = () => this.formatDefaultRecipeNote(effectiveFilters, profileModel);
 
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
@@ -672,85 +776,147 @@ export class CardView {
     const summary = document.createElement('div');
     summary.className = 'recipe-note-summary muted';
     summary.style.cssText = 'font-size:12px;margin-bottom:8px;line-height:1.45;';
-    summary.textContent = this._formatRecipeFilterSummary(effectiveFilters, isVi);
+    summary.textContent = this._formatRecipeFilterSummary(effectiveFilters, isVi, profileModel);
 
     const textarea = document.createElement('textarea');
     textarea.className = 'recipe-note-input';
-    textarea.rows = 3;
+    textarea.rows = 4;
     textarea.placeholder = isVi
       ? 'Ghi chú mẹo / công thức cá nhân của bạn cho lá bài này...'
       : 'Write your personal recipe note / tips for this card...';
-    textarea.value = recipeNote || (entry && entry.recipe_note) || (card && card.recipe_note) || '';
+    textarea.value = existingRaw || getDefaultFormula();
     textarea.style.cssText = 'width:100%;box-sizing:border-box;border-radius:8px;padding:8px 10px;border:1px solid rgba(255,255,255,0.18);background:rgba(0,0,0,0.35);color:inherit;font:inherit;resize:vertical;';
 
     const saveRow = document.createElement('div');
-    saveRow.style.cssText = 'display:flex;align-items:center;gap:10px;margin-top:8px;';
+    saveRow.className = 'recipe-note-actions';
+    saveRow.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;';
 
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
     saveBtn.className = 'btn recipe-note-save';
     saveBtn.textContent = '💾 Lưu ghi chú';
 
+    const restoreBtn = document.createElement('button');
+    restoreBtn.type = 'button';
+    restoreBtn.className = 'btn ghost recipe-note-restore';
+    restoreBtn.textContent = '↺ Khôi phục công thức gốc';
+
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'btn ghost sm recipe-note-retry';
+    retryBtn.textContent = isVi ? '🔄 Thử đồng bộ lại' : '🔄 Retry sync';
+    retryBtn.hidden = true;
+
     const status = document.createElement('span');
     status.className = 'recipe-note-status muted';
     status.style.cssText = 'font-size:12px;';
 
-    saveBtn.onclick = async () => {
-      const nextNote = textarea.value.trim();
-      const targetId = cardId || (entry && (entry.card_id || entry.id)) || (card && (card.card_id || card.id)) || null;
-      if (entry) {
-        entry.recipe_note = nextNote;
-        entry.recipe_filters = effectiveFilters;
-      }
-      if (card) {
-        card.recipe_note = nextNote;
-        card.recipe_filters = effectiveFilters;
-      }
-
+    const performSave = async () => {
+      if (saveBtn.disabled) return;
       saveBtn.disabled = true;
+      retryBtn.hidden = true;
       status.textContent = isVi ? 'Đang lưu...' : 'Saving...';
 
-      let ok = true;
+      let ok = false;
+      let localSaved = false;
+      let errMsg = '';
       try {
-        const inv = this.inventoryModel || (typeof window !== 'undefined' && window.__APP__ && window.__APP__.inventoryModel);
+        const nextNote = String(textarea.value ?? '');
+        const targetId = cardId || (entry && (entry.card_id || entry.id)) || (card && (card.card_id || card.id)) || null;
+        const userId = profileModel && typeof profileModel.getUserId === 'function' ? profileModel.getUserId() : '';
+
+        if (!userId) {
+          errMsg = isVi ? 'Thiếu User ID.' : 'Missing User ID.';
+        }
+
+        if (entry && typeof entry === 'object') {
+          entry.recipe_note = nextNote;
+          entry.recipe_filters = { ...effectiveFilters };
+          localSaved = true;
+        }
+        if (card && typeof card === 'object') {
+          card.recipe_note = nextNote;
+          card.recipe_filters = { ...effectiveFilters };
+          localSaved = true;
+        }
+
+        const inv = (this && this.inventoryModel) || (typeof window !== 'undefined' && window.__APP__ && window.__APP__.inventoryModel);
         if (inv && typeof inv.updateCardRecipeNote === 'function') {
           const res = await inv.updateCardRecipeNote(targetId, nextNote, effectiveFilters, card);
-          ok = !res || res.success !== false || Boolean(res.localSaved);
-        } else if (typeof fetch !== 'undefined' && targetId) {
-          const userId = profileModel && typeof profileModel.getUserId === 'function' ? profileModel.getUserId() : '';
-          if (userId) {
-            const resp = await fetch('/api/update-card-note', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                userId,
-                cardId: String(targetId),
-                recipe_note: nextNote,
-                recipe_filters: effectiveFilters
-              })
-            });
-            ok = resp.ok;
+          if (res && res.success) {
+            ok = true;
+            localSaved = true;
+          } else {
+            ok = false;
+            localSaved = Boolean((res && res.localSaved) || localSaved);
+            errMsg = (res && (res.error || (res.status ? `HTTP ${res.status}` : ''))) || '';
           }
+        } else if (typeof fetch !== 'undefined' && targetId && userId) {
+          const resp = await fetch('/api/update-card-note', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userId,
+              cardId: String(targetId),
+              recipe_note: nextNote,
+              recipe_filters: effectiveFilters
+            })
+          });
+          ok = resp.ok;
+          if (!ok) errMsg = `HTTP ${resp.status}`;
+        } else if (!targetId) {
+          ok = localSaved;
         }
-      } catch (_) {
+      } catch (err) {
+        console.warn('[CardView] save recipe note failed:', err);
         ok = false;
+        errMsg = err && err.message ? err.message : 'Network error';
       } finally {
         saveBtn.disabled = false;
       }
 
-      status.textContent = ok
-        ? (isVi ? 'Đã lưu ghi chú!' : 'Note saved!')
-        : (isVi ? 'Đã lưu cục bộ (chưa đồng bộ).' : 'Saved locally (offline).');
-      if (typeof this.toast === 'function') {
-        this.toast(ok ? '💾 Đã lưu ghi chú công thức!' : '⚠️ Đã lưu ghi chú trên máy.');
+      if (ok) {
+        status.textContent = isVi ? '✅ Đã lưu ghi chú!' : '✅ Note saved!';
+        status.style.color = '#34d399';
+        retryBtn.hidden = true;
+        if (typeof this.toast === 'function') {
+          this.toast('💾 Đã lưu ghi chú công thức!');
+        }
+      } else {
+        status.textContent = isVi
+          ? `⚠️ Lưu trên máy, chưa đồng bộ server${errMsg ? ` (${errMsg})` : ''}.`
+          : `⚠️ Saved locally, sync failed${errMsg ? ` (${errMsg})` : ''}.`;
+        status.style.color = '#fbbf24';
+        retryBtn.hidden = false;
+        if (typeof this.toast === 'function') {
+          this.toast('⚠️ Đã lưu ghi chú trên máy (lỗi đồng bộ).');
+        }
       }
     };
 
-    toggleBtn.onclick = () => {
-      panel.hidden = !panel.hidden;
+    saveBtn.onclick = performSave;
+    retryBtn.onclick = performSave;
+
+    restoreBtn.onclick = () => {
+      textarea.value = getDefaultFormula();
+      status.textContent = isVi
+        ? '↺ Đã khôi phục công thức gốc (chưa lưu).'
+        : '↺ Original formula restored (unsaved).';
+      status.style.color = '#38bdf8';
+      retryBtn.hidden = true;
+      textarea.focus();
     };
 
-    saveRow.append(saveBtn, status);
+    toggleBtn.onclick = () => {
+      try {
+        panel.hidden = !panel.hidden;
+        if (!panel.hidden && !String(textarea.value || '').trim()) {
+          textarea.value = getDefaultFormula();
+        }
+      } catch (_) {}
+    };
+
+    saveRow.append(saveBtn, restoreBtn, retryBtn, status);
     panel.append(summary, textarea, saveRow);
     wrap.append(toggleBtn, panel);
     return wrap;

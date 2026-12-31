@@ -252,6 +252,142 @@ export const BADGES = [
     desc_en: 'Unlock the secret Admin Dev Mode.',
     reward: { gems: 500, sp: 1, tickets_x10: 0, luck_charm: null },
     isSecret: true
+  },
+
+  // -------------------------------------------------------------------------
+  // NEW ACHIEVEMENTS (+12 across Bronze → Silver → Gold → Platinum → Secret)
+  // -------------------------------------------------------------------------
+  {
+    id: 'spin_10',
+    tier: 'bronze',
+    icon: '🎰',
+    name_vi: 'Tân Binh Vòng Quay',
+    name_en: 'Spin Novice',
+    desc_vi: 'Thực hiện tổng cộng 10 lượt quay Gacha.',
+    desc_en: 'Perform 10 total Gacha spins.',
+    reward: { gems: 150, sp: 0, tickets_x10: 0, luck_charm: null },
+    isSecret: false
+  },
+  {
+    id: 'gift_code_first',
+    tier: 'bronze',
+    icon: '🎁',
+    name_vi: 'Thợ Săn Mã Quà',
+    name_en: 'Code Redeemer',
+    desc_vi: 'Nhập thành công Gift Code đầu tiên.',
+    desc_en: 'Redeem your very first Gift Code.',
+    reward: { gems: 120, sp: 0, tickets_x10: 0, luck_charm: null },
+    isSecret: false
+  },
+  {
+    id: 'own_5_cards',
+    tier: 'bronze',
+    icon: '🃏',
+    name_vi: 'Bộ Sưu Tập Khởi Đầu',
+    name_en: 'Starter Deck',
+    desc_vi: 'Sở hữu 5 thẻ khác nhau trong Kho đồ.',
+    desc_en: 'Own 5 unique cards in your Inventory.',
+    reward: { gems: 150, sp: 0, tickets_x10: 0, luck_charm: null },
+    isSecret: false
+  },
+  {
+    id: 'spin_50',
+    tier: 'silver',
+    icon: '⚡',
+    name_vi: 'Tay Quay Lão Luyện',
+    name_en: 'Veteran Roller',
+    desc_vi: 'Thực hiện tổng cộng 50 lượt quay Gacha.',
+    desc_en: 'Perform 50 total Gacha spins.',
+    reward: { gems: 300, sp: 1, tickets_x10: 0, luck_charm: null },
+    isSecret: false
+  },
+  {
+    id: 'story_3',
+    tier: 'silver',
+    icon: '📚',
+    name_vi: 'Biên Niên Sư',
+    name_en: 'Chronicler',
+    desc_vi: 'Hoàn thành 3 cốt truyện nhân vật.',
+    desc_en: 'Complete 3 character stories.',
+    reward: { gems: 250, sp: 0, tickets_x10: 0, luck_charm: null },
+    isSecret: false
+  },
+  {
+    id: 'clash_5',
+    tier: 'silver',
+    icon: '🛡️',
+    name_vi: 'Chiến Thần Đấu Khẩu',
+    name_en: 'Debate Veteran',
+    desc_vi: 'Tham gia 5 trận Đấu Trường Clash.',
+    desc_en: 'Fight in 5 Clash Arena debates.',
+    reward: { gems: 250, sp: 0, tickets_x10: 0, luck_charm: null },
+    isSecret: false
+  },
+  {
+    id: 'spin_100',
+    tier: 'gold',
+    icon: '💫',
+    name_vi: 'Bậc Thầy Triệu Hồi',
+    name_en: 'Century Summoner',
+    desc_vi: 'Thực hiện tổng cộng 100 lượt quay Gacha.',
+    desc_en: 'Perform 100 total Gacha spins.',
+    reward: { gems: 500, sp: 1, tickets_x10: 1, luck_charm: null },
+    isSecret: false
+  },
+  {
+    id: 'own_30_cards',
+    tier: 'gold',
+    icon: '🏺',
+    name_vi: 'Người Giữ Bảo Tàng',
+    name_en: 'Grand Curator',
+    desc_vi: 'Sở hữu 30 thẻ khác nhau trong Kho đồ.',
+    desc_en: 'Own 30 unique cards in your Inventory.',
+    reward: { gems: 600, sp: 1, tickets_x10: 0, luck_charm: 'charm_basic' },
+    isSecret: false
+  },
+  {
+    id: 'shop_10',
+    tier: 'gold',
+    icon: '💸',
+    name_vi: 'Khách VIP Cửa Hàng',
+    name_en: 'Shop Patron',
+    desc_vi: 'Mua tổng cộng 10 vật phẩm tại Cửa Hàng.',
+    desc_en: 'Make 10 total purchases in the Shop.',
+    reward: { gems: 350, sp: 0, tickets_x10: 0, luck_charm: 'charm_advanced' },
+    isSecret: false
+  },
+  {
+    id: 'skill_10',
+    tier: 'platinum',
+    icon: '🌟',
+    name_vi: 'Đại Sư Kỹ Năng',
+    name_en: 'Skill Grandmaster',
+    desc_vi: 'Nâng cấp tổng cộng 10 cấp độ trong Cây Kỹ Năng.',
+    desc_en: 'Invest 10 total levels in the Skill Tree.',
+    reward: { gems: 700, sp: 2, tickets_x10: 0, luck_charm: null },
+    isSecret: false
+  },
+  {
+    id: 'own_50_cards',
+    tier: 'platinum',
+    icon: '🌌',
+    name_vi: 'Kho Tàng Đa Vũ Trụ',
+    name_en: 'Multiverse Archive',
+    desc_vi: 'Sở hữu 50 thẻ khác nhau trong Kho đồ.',
+    desc_en: 'Own 50 unique cards in your Inventory.',
+    reward: { gems: 1000, sp: 2, tickets_x10: 1, luck_charm: null },
+    isSecret: false
+  },
+  {
+    id: 'charm_stacker',
+    tier: 'secret',
+    icon: '🧿',
+    name_vi: 'Pháp Sư Bùa Chú',
+    name_en: 'Charm Alchemist',
+    desc_vi: 'Sở hữu ít nhất 3 Bùa may mắn cùng lúc trong Kho đồ.',
+    desc_en: 'Hold at least 3 Luck Charms in your Inventory at once.',
+    reward: { gems: 300, sp: 1, tickets_x10: 0, luck_charm: null },
+    isSecret: true
   }
 ];
 

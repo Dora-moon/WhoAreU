@@ -60,11 +60,16 @@ function isValidHexColor(val) {
 }
 
 export class CompanionBotModel {
-  constructor({ userProfileModel = null, storyModel = null } = {}) {
+  constructor({ userProfileModel = null, storyModel = null, inventoryModel = null } = {}) {
     this.userProfileModel = userProfileModel;
     this.storyModel = storyModel;
+    this.inventoryModel = inventoryModel;
     this._listeners = [];
     this.state = this._load();
+    this._status = this.hasOnlineAi() ? 'online' : 'offline';
+    this._lastError = '';
+    this._lastFailedUserText = '';
+    this._activeRequestId = 0;
   }
 
   _defaultState() {
@@ -78,10 +83,12 @@ export class CompanionBotModel {
       },
       ownedItems: getDefaultOwned(),
       fateDust: 50,
-      mood: 'happy',
+      mood: 'idle',
       history: [],
       interventionEnabled: true,
-      danceEnabled: true
+      danceEnabled: true,
+      roamingEnabled: true,
+      proactiveEnabled: true
     };
   }
 
@@ -137,7 +144,9 @@ export class CompanionBotModel {
       mood: typeof src.mood === 'string' ? src.mood : 'happy',
       history,
       interventionEnabled: src.interventionEnabled !== undefined ? Boolean(src.interventionEnabled) : true,
-      danceEnabled: src.danceEnabled !== undefined ? Boolean(src.danceEnabled) : true
+      danceEnabled: src.danceEnabled !== undefined ? Boolean(src.danceEnabled) : true,
+      roamingEnabled: src.roamingEnabled !== undefined ? Boolean(src.roamingEnabled) : true,
+      proactiveEnabled: src.proactiveEnabled !== undefined ? Boolean(src.proactiveEnabled) : true
     };
   }
 
@@ -223,6 +232,81 @@ export class CompanionBotModel {
     this.state.danceEnabled = Boolean(flag);
     this._save(true);
     return this.state.danceEnabled;
+  }
+
+  setRoamingEnabled(flag) {
+    this.state.roamingEnabled = Boolean(flag);
+    this._save(true);
+    return this.state.roamingEnabled;
+  }
+
+  setProactiveEnabled(flag) {
+    this.state.proactiveEnabled = Boolean(flag);
+    this._save(true);
+    return this.state.proactiveEnabled;
+  }
+
+  getPositionStorageKey() {
+    const uid = this.userProfileModel && typeof this.userProfileModel.getUserId === 'function'
+      ? this.userProfileModel.getUserId()
+      : 'guest';
+    return `wg_bot_pos_${uid}`;
+  }
+
+  saveWidgetPosition(pos) {
+    if (!pos || !Number.isFinite(pos.left) || !Number.isFinite(pos.top)) return;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(this.getPositionStorageKey(), JSON.stringify({
+          left: Math.round(pos.left),
+          top: Math.round(pos.top)
+        }));
+      }
+    } catch (_) {}
+  }
+
+  loadWidgetPosition() {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem(this.getPositionStorageKey());
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && Number.isFinite(parsed.left) && Number.isFinite(parsed.top)) {
+        return { left: parsed.left, top: parsed.top };
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  clearWidgetPosition() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(this.getPositionStorageKey());
+      }
+    } catch (_) {}
+  }
+
+  unequipSlot(slot) {
+    if (!BOT_SLOTS.includes(slot)) return { success: false, error: 'invalid_slot' };
+    const fallback = DEFAULT_EQUIPPED[slot];
+    if (!fallback) return { success: false, error: 'no_default' };
+    this.state.equipped[slot] = fallback;
+    this._save(true);
+    return { success: true, slot, itemId: fallback };
+  }
+
+  getStatus() {
+    if (this._status === 'thinking') return 'thinking';
+    if (this._status === 'error') return 'error';
+    return this.hasOnlineAi() ? 'online' : 'offline';
+  }
+
+  getLastError() {
+    return this._lastError || '';
+  }
+
+  getLastFailedText() {
+    return this._lastFailedUserText || '';
   }
 
   setName(rawName) {
@@ -427,40 +511,152 @@ export class CompanionBotModel {
     return Boolean(st && st.provider && st.provider !== 'none' && (st.apiKey || st.key));
   }
 
-  async sendMessage(userText, lang = 'vi') {
+  buildGameContextSnapshot(isVi = true, currentCard = null) {
+    const pm = this.userProfileModel;
+    const inv = this.inventoryModel || (pm && pm.inventoryModel);
+    const gems = pm && typeof pm.getGems === 'function' ? pm.getGems() : 0;
+    const tickets = pm && typeof pm.getTicketsX10 === 'function' ? pm.getTicketsX10() : 0;
+    const sp = pm && typeof pm.getUnspentSP === 'function' ? pm.getUnspentSP() : 0;
+    const dust = this.getFateDust();
+    const cards = inv && typeof inv.getItems === 'function' ? inv.getItems() : [];
+    const cardCount = cards.length;
+    const latestCard = currentCard || (cards[0] && cards[0].card) || null;
+    const latestName = latestCard ? latestCard.name : '';
+    const latestTier = latestCard ? String(latestCard.tier || 'common').toUpperCase() : '';
+    const canCheckIn = pm && typeof pm.canClaimCheckIn === 'function' ? pm.canClaimCheckIn() : false;
+    const hasQuestReward = pm && typeof pm.hasUnclaimedQuestBadge === 'function' ? pm.hasUnclaimedQuestBadge() : false;
+    const dailyProg = pm && pm.phaseB && pm.phaseB.daily_quests ? pm.phaseB.daily_quests.progress || {} : {};
+    const unlockedBadges = pm && typeof pm.getBadgesState === 'function'
+      ? Object.keys(pm.getBadgesState().unlocked || {}).length
+      : 0;
+    const eq = this.state.equipped || {};
+
+    return {
+      gems,
+      dust,
+      tickets,
+      sp,
+      cardCount,
+      latestName,
+      latestTier,
+      canCheckIn,
+      hasQuestReward,
+      dailyProg,
+      unlockedBadges,
+      equippedSummary: Object.entries(eq)
+        .filter(([k]) => BOT_SLOTS.includes(k))
+        .map(([k, v]) => `${k}=${v}`)
+        .join(', '),
+      promptText: isVi
+        ? `Dữ liệu thật: Gems=${gems}, Fate Dust=${dust}, Vé X10=${tickets}, SP=${sp}, Số thẻ=${cardCount}, Thẻ mới nhất=${latestName ? `${latestName} (${latestTier})` : 'chưa có'}, Điểm danh hôm nay=${canCheckIn ? 'chưa nhận' : 'đã nhận'}, Huy hiệu=${unlockedBadges}.`
+        : `Live state: Gems=${gems}, Fate Dust=${dust}, 10X Tickets=${tickets}, SP=${sp}, Owned cards=${cardCount}, Latest card=${latestName ? `${latestName} (${latestTier})` : 'none'}, Check-In=${canCheckIn ? 'available' : 'claimed'}, Badges=${unlockedBadges}.`
+    };
+  }
+
+  async sendMessage(userText, lang = 'vi', { currentCard = null, retry = false, timeoutMs = 20000 } = {}) {
     const clean = String(userText || '').trim();
     if (!clean) return null;
-    this.addMessage('user', clean, 'offline');
+
+    const reqId = ++this._activeRequestId;
+    this._lastError = '';
+    this._lastFailedUserText = '';
+    if (!retry) {
+      this.addMessage('user', clean, 'offline');
+    }
 
     const isVi = lang === 'vi';
     const personalityCfg = BOT_PERSONALITIES[this.state.personality] || BOT_PERSONALITIES.hype;
+    const ctx = this.buildGameContextSnapshot(isVi, currentCard);
 
     if (this.hasOnlineAi() && typeof this.storyModel.callLLM === 'function') {
+      this._status = 'thinking';
+      this._notify();
       try {
         const recent = this.state.history.slice(-6).map(m => `${m.role === 'user' ? 'Player' : this.state.name}: ${m.text}`).join('\n');
         const prompt = isVi
-          ? `Bạn là "${this.state.name}", trợ lý đồng hành trong game gacha "Who Are You (WAY)". Tính cách: ${personalityCfg.promptVi}\nTrả lời ngắn gọn (1-3 câu tiếng Việt), sinh động, không markdown thừa.\nLịch sử gần đây:\n${recent}\nPlayer vừa nói: "${clean}"\nChỉ trả về câu thoại của ${this.state.name}.`
-          : `You are "${this.state.name}", a charming companion bot inside the gacha game "Who Are You (WAY)". Personality: ${personalityCfg.promptEn}\nReply briefly (1-3 lively English sentences), no markdown bloat.\nRecent chat:\n${recent}\nPlayer said: "${clean}"\nReturn only ${this.state.name}'s reply line.`;
-        const reply = await this.storyModel.callLLM(prompt);
+          ? `Bạn là "${this.state.name}", trợ lý đồng hành chibi thân thiện trong game gacha "Who Are You (WAY)". Tính cách: ${personalityCfg.promptVi}\n${ctx.promptText}\nChỉ dùng số liệu thật ở trên, không bịa đặt. Trả lời ngắn gọn (1-3 câu tiếng Việt), sinh động, không markdown thừa.\nLịch sử gần đây:\n${recent}\nPlayer vừa nói: "${clean}"\nChỉ trả về câu thoại của ${this.state.name}.`
+          : `You are "${this.state.name}", a friendly chibi companion bot inside the gacha game "Who Are You (WAY)". Personality: ${personalityCfg.promptEn}\n${ctx.promptText}\nUse only the real stats above; never invent numbers. Reply briefly (1-3 lively English sentences), no markdown bloat.\nRecent chat:\n${recent}\nPlayer said: "${clean}"\nReturn only ${this.state.name}'s reply line.`;
+
+        let timeoutTimer = null;
+        const reply = await Promise.race([
+          this.storyModel.callLLM(prompt),
+          new Promise((_, reject) => {
+            timeoutTimer = setTimeout(() => reject(new Error('AI request timed out')), timeoutMs);
+          })
+        ]);
+        if (timeoutTimer) clearTimeout(timeoutTimer);
+
+        // Ignore stale overlapping response
+        if (reqId !== this._activeRequestId) return null;
+
         const trimmed = String(reply || '').trim().replace(/^["']|["']$/g, '').slice(0, 500);
         if (trimmed) {
+          this._status = 'online';
+          this._lastError = '';
           return this.addMessage('bot', trimmed, 'ai');
         }
-      } catch (_) {
-        // Silent friendly fallback ONLY for casual bot chat
+        throw new Error('Empty AI response');
+      } catch (err) {
+        if (reqId !== this._activeRequestId) return null;
+        this._status = 'error';
+        this._lastError = (err && err.message) ? String(err.message).slice(0, 140) : 'AI request failed';
+        this._lastFailedUserText = clean;
+        this._notify();
+        // Transparent fallback reply clearly marked offline
+        const offlineReply = this.generateOfflineReply(clean, isVi, { currentCard });
+        const msg = this.addMessage('bot', offlineReply, 'offline');
+        return { ...msg, aiError: this._lastError };
       }
     }
 
-    const offlineReply = this.generateOfflineReply(clean, isVi);
+    this._status = 'offline';
+    const offlineReply = this.generateOfflineReply(clean, isVi, { currentCard });
     return this.addMessage('bot', offlineReply, 'offline');
   }
 
-  generateOfflineReply(userText = '', isVi = true) {
+  generateOfflineReply(userText = '', isVi = true, { currentCard = null } = {}) {
     const q = String(userText || '').toLowerCase();
     const p = this.state.personality || 'hype';
     const n = this.state.name || DEFAULT_BOT_NAME;
-    const gems = this.userProfileModel ? this.userProfileModel.getGems() : 0;
-    const dust = this.getFateDust();
+    const ctx = this.buildGameContextSnapshot(isVi, currentCard);
+    const gems = ctx.gems;
+    const dust = ctx.dust;
+    const tickets = ctx.tickets;
+    const sp = ctx.sp;
+    const cardCount = ctx.cardCount;
+
+    // Exact factual context replies for specific gameplay questions
+    if (/ví|gem|tiền|dust|bụi|tài khoản|còn bao nhiêu|wallet|balance/.test(q)) {
+      return isVi
+        ? `Hiện tại bạn có ${gems.toLocaleString('en-US')} Gems, ${dust} Fate Dust và ${tickets} Vé X10 nhé! ✨`
+        : `You currently have ${gems.toLocaleString('en-US')} Gems, ${dust} Fate Dust, and ${tickets} 10X Tickets! ✨`;
+    }
+    if (/thẻ mới|vừa quay|vừa nhận|recent|latest|collection|bộ sưu tập|kho thẻ/.test(q)) {
+      if (ctx.latestName) {
+        return isVi
+          ? `Thẻ gần nhất của bạn là ${ctx.latestName} (${ctx.latestTier})! Hiện kho đang có ${cardCount} thẻ. 🎉`
+          : `Your latest card is ${ctx.latestName} (${ctx.latestTier})! You own ${cardCount} cards total. 🎉`;
+      }
+      return isVi
+        ? `Bạn đang có ${cardCount} thẻ trong kho. Quay thêm 1 lượt để Lumi xem thẻ mới nhé! 🎲`
+        : `You have ${cardCount} cards in your Archive. Spin once to reveal a new legend! 🎲`;
+    }
+    if (/nhiệm vụ|quest|điểm danh|check.?in|hôm nay/.test(q)) {
+      const ciText = ctx.canCheckIn
+        ? (isVi ? 'chưa nhận điểm danh 7 ngày' : '7-day check-in is ready')
+        : (isVi ? 'đã điểm danh hôm nay rồi' : 'today\'s check-in is done');
+      const spText = sp > 0
+        ? (isVi ? ` Bạn còn ${sp} SP chưa nâng kỹ năng đấy!` : ` You also have ${sp} unspent SP!`)
+        : '';
+      return isVi
+        ? `Hôm nay bạn ${ciText} (đã quay ${ctx.dailyProg.daily_spin_1 || 0} lượt, ${ctx.dailyProg.daily_story_1 || 0} truyện).${spText} 📋`
+        : `Today's status: ${ciText} (${ctx.dailyProg.daily_spin_1 || 0} spins, ${ctx.dailyProg.daily_story_1 || 0} stories).${spText} 📋`;
+    }
+    if (/kỹ năng|skill|sp\b/.test(q)) {
+      return isVi
+        ? `Bạn đang có ${sp} SP khả dụng! Mở tab Kỹ năng để nâng Luck, Ký Ức hoặc Linh Hồn Đồng Hành nhé! 🌳`
+        : `You have ${sp} SP available! Visit Skill Tree to upgrade Luck, Memory, or Bot Mastery! 🌳`;
+    }
 
     const pools = {
       vi: {

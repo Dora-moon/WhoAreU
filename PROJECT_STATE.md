@@ -897,3 +897,188 @@ At the end of every task, update `PROJECT_STATE.md` with the modified file paths
   - `[PASS]` Recipe Notes E2E (`fallbackStore`): `save-card` → cross-user `update-card-note` rejected (`404`) → owner update (`200`) → `sync-state` persists under owner with zero leak to other users.
   - `[PASS]` `CardView` autoplay guard & `_stopBeatPulse`.
   - Pre-existing `[FAIL]`: `Rarity drop rate baseline` asserts `DEFAULT_RARITY_WEIGHTS.rare` in `[4, 6]`, whereas `GachaModel.js` currently has `rare: 12` (left unchanged as out-of-scope balance config).
+
+
+---
+
+## Master UX & Companion Bot Overhaul — 2026-12-31
+
+### Summary of Implemented Changes
+
+1. **Single-Tab SPA Architecture & Topbar Navigation (`index.html`, `css/components.css`, `js/controllers/AppController.js`, `js/views/SettingsView.js`)**
+   - Replaced nested hub/modal navigation with 7 main `<section class="app-view">` views (`gacha`, `archive`, `quests`, `skillTree`, `shop`, `clash`, `settings`).
+   - Only one `.app-view` is visible at a time; clicking the WAY brand logo (`#logo`) returns to `data-tab="gacha"` without reloading (7-tap Secret 2077 easter egg preserved).
+   - Active tab features a gold underline and glow; topbar right side keeps compact Gems, Profile, and Admin indicators.
+   - All preferences (Language, Theme, Sound, Volume, Low-FX, AI Provider, API Key, AI Model, Mythic Beat Pulse, BGM toggle, Bot toggles, Reset Bot position, Profile/User ID shortcut) consolidated inside `#settingsView`.
+   - Zero duplicate IDs; global floating widgets (`#companionBot`, `#bgmPlayer`, `#bgmPill`, `#btnReopenStory`, `#toast`) remain outside `.app-view`.
+
+2. **Auto-Filled & Directly Editable Recipe Notes (`js/views/CardView.js`)**
+   - Added `_resolveRecipeFilterLabels()` and `formatDefaultRecipeNote()` covering all 8 fields (`universe`, `country`, `gender`, `ethnicity`, `era`, `religion`, `skinTone`, `hobby`) with Vietnamese readable labels and graceful handling of missing/`any` values.
+   - Opening **"📝 Ghi chú công thức"** auto-populates empty/whitespace notes without overwriting existing saved notes.
+   - Side-by-side **"💾 Lưu ghi chú"** and **"↺ Khôi phục công thức gốc"** buttons (restore regenerates without auto-saving; save updates memory, `InventoryModel`, `localStorage`, and `POST /api/update-card-note` with retry button on sync error).
+   - Cross-user ownership enforcement verified via `api/update-card-note.js` and `api/_db.js` (returns 404 when owner mismatch).
+
+3. **Minimalist Duolingo-Style Animated Inline SVG Human Characters (`js/views/SvgCharacters.js`, `js/views/PhaseBView.js`, `css/components.css`)**
+   - **Shop:** Human shopkeeper (`buildShopkeeperSvg`) with golden apron, wooden counter, gem jar, potion bottle (`duoBob`, `duoBlink`, `duoWave`).
+   - **Quests:** Cheerful human adventurer (`buildAdventurerSvg`) with quest scroll and gold star (`duoBob`, `duoNod`, `duoBlink`).
+   - **Clash:** Two human challengers (`buildClashChallengersSvg`) with cyan/gold spotlights and central VS emblem (`duoSwayLeft`, `duoSwayRight`, `duoSpotPulse`, `duoVsGlow`).
+   - Pure inline SVG (zero external image requests, no animal mascots) and fully respects `body.low-fx`.
+
+4. **RPG / PvP Style Skill Tree Redesign (`js/views/PhaseBView.js`, `css/components.css`)**
+   - Redesigned `#skillTreeView` with top status strip showing available SP, dynamically computed `unlocked / totalAvailable` (5 branches × 5 levels = **25**, not hardcoded 20), and overall progress bar.
+   - Connected horizontal tracks (`1 → 2 → 3 → 4 → 5`) with glowing gold/cyan connectors, node level pills (`Lv.X/5`), exact stat bonus previews, unlocked/next/locked states, and double-click guarded **`Nâng cấp (1 SP)`** action calling existing `UserProfileModel.upgradeSkillNode()`.
+
+5. **WAY Companion Bot — Lumi v2.1 Upgrade (`js/data/BotItems.js`, `js/models/CompanionBotModel.js`, `js/views/CompanionBotView.js`, `js/controllers/GachaController.js`, `css/components.css`)**
+   - Evolved Lumi SVG renderer into a deterministic minimalist Chibi Human with small hands, expressive mood system (`idle`, `happy`, `excited`, `thinking`, `talking`, `sad`, `surprised`, `celebrating`, `sleeping`), and proper multi-layer ordering.
+   - Fully draggable in BOTH collapsed FAB and expanded panel header (`#botDragHandle`) via pointer events (mouse/touch), 5px drag-vs-click threshold, viewport clamping on drag/resize, per-user localStorage persistence (`wg_bot_pos_${userId}`), and reset button in Settings.
+   - Upgraded Chat UI: accurate `Online` / `Offline` / `Thinking...` / `Error` badge, small avatars, timestamps, typing indicator, auto-scroll, clear-chat, retry on error, multiline Enter/Shift+Enter `<textarea>`, and working quick-reply buttons.
+   - Context-aware game companion using real live model state (Gems, Fate Dust, 10X Tickets, owned card count, latest card/rarity, daily/weekly quests, 7-day check-in, SP, badges).
+   - Bounded 20s AI request timeout and stale-response suppression (`_activeRequestId`).
+   - Configurable event-based proactive dialogue (`proactiveEnabled`, 6s cooldown, dedup keys) wired to Gacha pulls, quests, check-in, skill upgrades, badges, and cosmetic purchase/equip.
+   - Preserved all 30 original `BOT_ITEMS` IDs, 6 slots, and `WAYBOT2:` build-code compatibility; added 12 new distinct cosmetics (42 total) plus rarity filters, unequip support, and double-click purchase guards.
+
+6. **Minor Stability / Regression Fixes**
+   - `js/controllers/StoryController.js`: Added `typeof document !== 'undefined'` guard in `init()` for Node-side verification.
+   - `verify_overhaul.mjs`: Updated stale 5% Rare / 0.8% Mythic assertions to match authoritative live weights (Common 58% / Mid 28% / Rare 12% / Mythic 2%, confirmed by `verify_probability.mjs`).
+   - `verify_companion_v2.mjs`: Updated 3 superseded hub/modal IDs (`btnHubMenu`, `hubMenuPopover`, `clashDlg`) to the new SPA IDs (`spaNav`, `tabBtnClash`, `clashView`).
+
+### Modified Files
+- `index.html`
+- `css/components.css`
+- `js/views/CardView.js`
+- `js/views/SettingsView.js`
+- `js/views/PhaseBView.js`
+- `js/views/CompanionBotView.js`
+- `js/models/CompanionBotModel.js`
+- `js/data/BotItems.js`
+- `js/controllers/AppController.js`
+- `js/controllers/GachaController.js`
+- `js/controllers/StoryController.js`
+- `verify_overhaul.mjs`
+- `verify_companion_v2.mjs`
+
+### Newly Created Files
+- `js/views/SvgCharacters.js`
+- `verify_ux_overhaul.mjs`
+
+### Verification Results
+- `node --check` on all 34 `.js` files in `js/` and `api/` → **0 failures**
+- `node verify_ux_overhaul.mjs` → **7 passed, 0 failed**
+- `node verify_companion_v2.mjs` → **PASS** (all v2 checks passed)
+- `node verify_phase_b.mjs` → **8 passed, 0 failed**
+- `node verify_user_id.mjs` → **5 passed, 0 failed**
+- `node verify_probability.mjs` → **11 passed, 0 failed**
+- `node verify_overhaul.mjs` → **11 passed, 0 failed**
+- `node verify_all_fixes.mjs` → **21 passed, 1 failed** (pre-existing `character-pool.js` seed assertion: `12 !== 1` because `seedFamousFiguresIfMissing()` populates 12 starter rows into `fallbackStore.discoveredCharacters`)
+
+### Environment Limitations (Not Verified)
+- **Playwright real-browser check:** `playwright` package is not installed in this environment (`PLAYWRIGHT_MISSING`).
+- **jsdom v31 on Node 18.20.4:** `jsdom@31` throws `ERR_REQUIRE_ESM` due to `@exodus/bytes`; `verify_ux_overhaul.mjs` uses a lightweight DOM shim for Node 18 compatibility.
+
+
+---
+
+## Final WAY Layout + Compact Quest/Skill/Settings Modals + Manual Charm Vault (2026-12-31)
+
+### Summary of Implemented Changes
+
+1. **Compact Icon-First Topbar (`index.html`, `css/components.css`, `js/controllers/AppController.js`)**
+   - Left (`#logo`): Kept WAY logo + `"Who Are You"` typography; entire brand area clicks back to `#gachaView` (closes popovers/modals, preserves filters & state, no reload, 7-tap Secret 2077 easter egg preserved). Removed separate `"Gacha"` nav button and old 7-tab `#spaNav`.
+   - Right (single row, compact icons in exact order):
+     1. `#btnGems` (visible numerical value)
+     2. `#btnShop` (`data-spa-tab="shop"` → `#shopView`)
+     3. `#btnClash` (`data-spa-tab="clash"` → `#clashView`)
+     4. `#btnProfile` (compact circular avatar button; `#hdrProfileName` kept `.sr-only` to prevent username clipping)
+     5. `#btnSettings` (opens compact `#settingsDlg` dialog directly)
+     6. `#btnHubMenu` (opens compact floating `#hubMenuPopover`; carries `#hdrQuestDot` and `#hdrSpBadge`)
+     7. `#btnAdminPool` (compact icon, hidden unless Admin authorized)
+   - Added hover & keyboard-focus CSS tooltips (`[data-tooltip]::after`) plus `title`/`aria-label` on all icon buttons.
+   - Added compact mobile topbar rules (`<= 560px`) for zero clipping/overflow.
+
+2. **Hamburger Popover + Compact Modals (`index.html`, `js/controllers/AppController.js`, `js/views/PhaseBView.js`, `css/components.css`)**
+   - `#hubMenuPopover` contains strictly the 6 required items (NO Gacha, Shop, Clash, Settings):
+     1. `#btnHubArchive` → `#archiveView` (`collection`)
+     2. `#btnHubQuests` → compact modal **`#questDlg`** (`showModal()`)
+     3. `#btnHubSkillTree` → compact modal **`#skillTreeDlg`** (`showModal()`)
+     4. `#btnHubCodex` → `#archiveView` (`codex`)
+     5. `#btnHubBadges` → `#archiveView` (`badges`)
+     6. `#btnHubHistory` → `#archiveView` (`history`)
+   - `#settingsDlg` restored as compact `<dialog>` (not an SPA tab).
+   - Popover & modals close on `X`, backdrop click, and `Escape`.
+
+3. **Preserved Two-Column Desktop Gacha Layout**
+   - `#gachaView` keeps `.dashboard-2col` untouched (Spin 1X/10X, Pity, Roulette, Result card, active Charm buff pill on left; Target Filter Console on right).
+
+4. **Manual Charm Vault + Neon DB Sync (`js/models/PhaseBConstants.js`, `js/models/UserProfileModel.js`, `js/views/PhaseBView.js`, `api/sync-state.js`, `index.html`)**
+   - Added `CHARM_IDS`, `defaultOwnedCharms()`, `normalizeOwnedCharms()`, `normalizeActiveCharm()` and persisted `ownedCharms` + `activeCharm` (mirrored with `luck_buff`) in `localStorage` and `settings_json` via `POST/GET /api/sync-state`.
+   - `buyShopItem()` now stores bought charms in `ownedCharms[charmId] += qty` WITHOUT auto-activating.
+   - Added **`Kho Bùa / My Charms`** sub-tab inside `#shopView` (`data-shop-tab="charms"`, `#shopCharmsPanel`) with active charm banner, per-charm counts, Luck bonus, spin duration, and **`Kích hoạt`** button.
+   - **Rule 1A** enforced via `activateCharmFromVault()` + `#charmConfirmDlg`: immediate activation if none active, confirm-**stack** if same charm active, confirm-**replace** if different charm active.
+   - Updated `verify_phase_b.mjs` assertions for the new Manual Charm Vault purchase flow.
+
+### Modified Files
+- `index.html`
+- `css/components.css`
+- `js/models/PhaseBConstants.js`
+- `js/models/UserProfileModel.js`
+- `js/views/PhaseBView.js`
+- `js/controllers/AppController.js`
+- `api/sync-state.js`
+- `verify_phase_b.mjs`
+
+### Verification Results
+- `node --check` passed on all modified `.js` files (`PhaseBConstants.js`, `UserProfileModel.js`, `PhaseBView.js`, `AppController.js`, `GachaController.js`, `SettingsView.js`, `ProfileView.js`, `api/sync-state.js`).
+- `verify_final_layout.mjs` (scratch) → **ALL PASS** (duplicate IDs = 0, exact topbar order, 6-item popover, 2-col layout, compact modals, Charm Vault Rule 1A, `/api/sync-state` round-trip).
+- `node verify_probability.mjs` → **11/11 PASS**.
+- `node verify_phase_b.mjs` → **8/8 PASS**.
+- `node verify_user_id.mjs` → **5/5 PASS**.
+
+### Not Verified (Environment Limitation)
+- **Playwright 6-viewport screenshots & bounding boxes (`1743`, `1440`, `1366`, `1024`, `768`, `390`):** Neither `playwright` nor `playwright-core` is installed in this environment (`NO_PLAYWRIGHT` / `NO_PLAYWRIGHT_CORE`), though `msedge.exe` is present. Run Playwright locally after installing `playwright` / `playwright-core` to capture visual screenshots at all 6 viewports.
+
+
+---
+
+## Final WAY Refinements (2026-12-31)
+
+**Scope:** Home & Quests topbar order, Admin-only Gem click fix, 5-entry Hamburger popover, unified Inventory (`Cards` / `Items`), standalone merged Achievements (`Codex` / `Badges` with 32 total badges), standalone Gacha History, Gift Code system (`WAY2026`), 1X spin cost balancing (`130 💎`) + 1X `save-card` persistence, and Companion Bot roaming + personality idle animations.
+
+### Summary of Changes
+1. **Topbar Icon Order & External Quests Button (`index.html`, `js/controllers/AppController.js`)**
+   - Exact right-side order: `💎 Gems` → `🏠 Home (#btnHome)` → `🛒 Shop (#btnShop)` → `⚔️ Clash (#btnClash)` → `📋 Quests (#btnQuests, carries #hdrQuestDot)` → `👤 Profile (#btnProfile)` → `⚙️ Settings (#btnSettings)` → `☰ Hamburger (#btnHubMenu, carries #hdrSpBadge)` → `🛠️ Admin (#btnAdminPool)`.
+2. **Gem Click Exploit Fixed — Admin Only (`js/controllers/AppController.js`, `js/models/UserProfileModel.js`)**
+   - Clicking `#btnGems`: Admins keep the `999,999,999 💎` dev shortcut; regular users receive an informational balance toast (`gemBalanceInfo`) with zero Gems added.
+3. **Hamburger Popover (5 Crisp Entries) + Restructured Views (`index.html`, `js/controllers/AppController.js`, `js/views/PhaseBView.js`)**
+   - Popover entries: `📦 Inventory (Kho đồ)`, `🏆 Thành tựu`, `🌳 Skill Tree`, `🎁 Gift Code`, `🕒 Lịch sử Gacha`.
+   - `#archiveView` (Inventory): 2 sub-tabs — `Thẻ bài (Cards)` (`#invList`) and `Vật phẩm (Items)` (`#invItemsPanel` with tickets, Heart Potions, owned charms, active charm status & `Kích hoạt`).
+   - `#achievementsView`: merges `Bộ sưu tập (Codex)` + `Huy hiệu (Badges)`.
+   - `#historyView`: standalone Gacha pull history view.
+   - `js/data/Badges.js`: kept 20 existing badges + added 12 new achievements (32 total across Bronze → Silver → Gold → Platinum → Secret).
+4. **Gift Code System (`js/data/GiftCodes.js`, `js/models/UserProfileModel.js`, `api/sync-state.js`, `index.html`, `js/controllers/AppController.js`)**
+   - Created `js/data/GiftCodes.js` with `GIFT_CODE_TEMPLATE_GUIDE`, case-insensitive lookup, expiration check, `lucky_basic` → `charm_basic` alias mapping, and sample code `WAY2026`.
+   - Added `#giftCodeDlg` modal and `redeemedGiftCodes: []` persistence in `settings_json` via `/api/sync-state`.
+5. **1X Spin Cost & Image Persistence (`index.html`, `js/controllers/GachaController.js`, `css/components.css`)**
+   - `SPIN 1X` now costs **`130 💎`** with `#spin1xCostBadge` pill and immediately calls `_savePullsToInventory([winner], inp)` so every 1X pull persists `img`/`img_url` to `user_cards` via `POST /api/save-card`.
+6. **Bot Roaming & Personality Idle Animations (`js/models/CompanionBotModel.js`, `js/views/CompanionBotView.js`, `js/views/SettingsView.js`, `index.html`, `css/components.css`)**
+   - Added `roamingEnabled: true` toggle in Bot Wardrobe and `#settingsDlg` (`#sBotRoaming`), synced in `settings_json.companion`.
+   - Autonomous `translate3d(...)` roaming every 4–7s when collapsed/unhovered/not dragging/`body.low-fx` OFF; docks back bottom-left when OFF.
+   - Applied `data-personality="hype|sassy|mystic"` on `#companionBot` with `bot-idle-hype`, `bot-idle-sassy`, `bot-idle-mystic` keyframes honoring `body.low-fx` and `prefers-reduced-motion`.
+
+### Modified / Created Files
+- `js/data/GiftCodes.js` (NEW)
+- `js/data/Badges.js`
+- `index.html`
+- `css/components.css`
+- `api/sync-state.js`
+- `js/models/UserProfileModel.js`
+- `js/models/CompanionBotModel.js`
+- `js/views/CompanionBotView.js`
+- `js/views/PhaseBView.js`
+- `js/views/SettingsView.js`
+- `js/controllers/GachaController.js`
+- `js/controllers/AppController.js`
+
+### Verification Results
+- `node --check` passed on all 10 modified/created `.js` files (exit code 0).
+- `verify_final.mjs` (scratch) → **ALL PASS**: `WAY2026` lookup/alias/redemption/duplicate rejection, 32 unique badges, `roamingEnabled` persistence, topbar order & 5-entry popover, Admin-only Gem click guard, `130 💎` 1X cost & save-card persistence, personality idle CSS keyframes.
+- **Not Verified (Environment Limitation):** Playwright (`playwright` / `playwright-core`) is not installed in this environment, so visual multi-viewport screenshots at `1743`, `1440`, `1366`, `1024`, `768`, `390` were not captured here.

@@ -102,9 +102,14 @@ await test('Shop buys x1 & x5 tickets, charms boost luck & decrement, potion res
   assert.equal(b5.success, true);
   assert.equal(pm.getTicketsX10(), 6);
 
-  // Base rare weight vs charm +5% luck
+  // Base rare weight vs charm +5% luck (Manual Charm Vault: buy stores first, activate manually)
   const baseW = gm.getEffectiveWeights();
   pm.buyShopItem('charm_advanced', 1);
+  assert.equal(pm.getLuckBuff(), null, 'Buying a charm must NOT auto-activate it');
+  assert.equal(pm.getOwnedCharmCount('charm_advanced'), 1, 'Bought charm stored in vault');
+  const act = pm.activateCharmFromVault('charm_advanced');
+  assert.equal(act.success, true);
+  assert.equal(pm.getOwnedCharmCount('charm_advanced'), 0, 'Vault count decremented on activate');
   const buff = pm.getLuckBuff();
   assert.equal(buff.bonusPct, 5);
   assert.equal(buff.remainingSpins, 20);
@@ -281,6 +286,9 @@ await test('Full Phase B state survives POST/GET /api/sync-state round-trip', as
   pm1.setGems(5000);
   pm1.buyShopItem('ticket_x10', 2);
   pm1.buyShopItem('charm_basic', 1);
+  assert.equal(pm1.getOwnedCharmCount('charm_basic'), 1);
+  assert.equal(pm1.getLuckBuff(), null);
+  pm1.activateCharmFromVault('charm_basic');
   pm1.addSP(3);
   pm1.upgradeSkillNode('luck');
   pm1.upgradeSkillNode('economy');

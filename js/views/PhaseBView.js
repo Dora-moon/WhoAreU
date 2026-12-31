@@ -17,7 +17,8 @@ import {
   CODEX_SETS
 } from '../models/PhaseBConstants.js';
 import { BADGES, BADGE_TIERS, formatBadgeReward } from '../data/Badges.js';
-import { BOT_RECIPES, CLASH_ARENAS, getCardSellValue } from '../data/BotItems.js';
+import { BOT_ITEMS, BOT_SLOT_LABELS, BOT_RECIPES, CLASH_ARENAS, getCardSellValue } from '../data/BotItems.js';
+import { buildShopkeeperSvg, buildAdventurerSvg, buildClashChallengersSvg } from './SvgCharacters.js';
 
 export class PhaseBView {
   constructor({ userProfileModel, inventoryModel, storyModel, cardView, audioView, companionBotModel = null, clashModel = null, settingsView = null, storyView = null }) {
@@ -37,10 +38,19 @@ export class PhaseBView {
     this._activeQuestTab = 'checkin';
     this._activeBadgeTier = 'all';
     this._activeMuseumTab = 'collection';
+    this._activeArchiveTab = 'cards';
+    this._activeAchTab = 'codex';
+    this._activeShopTab = 'items';
+    this._upgradingSkill = false;
+    this._buyingCosmetic = false;
     this._clashSelected = []; // up to 2 item ids
     this._clashArenaId = 'legend';
     this._clashCustomTopic = '';
     this._clashBusy = false;
+    this.onNavigateTab = null;
+    this.onRenderInventory = null;
+    this.onRenderHistory = null;
+    this.companionBotView = null;
     this._bound = false;
   }
 
@@ -64,9 +74,23 @@ export class PhaseBView {
       };
     });
 
+    this.$$('[data-archive-tab]').forEach(btn => {
+      btn.onclick = () => this.switchArchiveTab(btn.dataset.archiveTab || 'cards');
+    });
+
+    this.$$('[data-ach-tab]').forEach(btn => {
+      btn.onclick = () => this.switchAchievementsTab(btn.dataset.achTab || 'codex');
+    });
+
+    this.$$('[data-shop-tab]').forEach(btn => {
+      btn.onclick = () => this.switchShopTab(btn.dataset.shopTab || 'items');
+    });
+
     this.$$('[data-museum-tab]').forEach(btn => {
       btn.onclick = () => this.switchMuseumTab(btn.dataset.museumTab || 'collection');
     });
+
+    this.mountSvgCharacters();
 
     if (this.userProfileModel && typeof this.userProfileModel.onPhaseBChange === 'function') {
       this.userProfileModel.onPhaseBChange(() => this.refreshAllBadges());
@@ -81,6 +105,7 @@ export class PhaseBView {
         this._toast(isVi
           ? `🏅 Mở khóa huy hiệu: ${badge.icon} ${badge.name_vi}!`
           : `🏅 Badge unlocked: ${badge.icon} ${badge.name_en}!`);
+        this._emitBotEvent('badge_unlocked', { badge });
         this.refreshAllBadges();
       });
     }
@@ -133,18 +158,28 @@ export class PhaseBView {
       }
     }
 
-    // SP badge on #btnSkillTree
+    // SP badge on #btnHubMenu & menu item
     const spBadge = this.$('#hdrSpBadge');
+    const menuSpBadge = this.$('#menuSpBadge');
+    const sp = pm.getUnspentSP();
     if (spBadge) {
-      const sp = pm.getUnspentSP();
       spBadge.textContent = String(sp);
       spBadge.hidden = sp <= 0;
     }
+    if (menuSpBadge) {
+      menuSpBadge.textContent = String(sp);
+      menuSpBadge.hidden = sp <= 0;
+    }
 
-    // Glowing red dot on #btnQuest
+    // Glowing red dot on #btnHubMenu & menu item
+    const hasQuest = pm.hasUnclaimedQuestBadge();
     const questDot = this.$('#hdrQuestDot');
+    const menuQuestDot = this.$('#menuQuestDot');
     if (questDot) {
-      questDot.hidden = !pm.hasUnclaimedQuestBadge();
+      questDot.hidden = !hasQuest;
+    }
+    if (menuQuestDot) {
+      menuQuestDot.hidden = !hasQuest;
     }
 
     // Story & Mini-game Hearts pill
@@ -170,14 +205,138 @@ export class PhaseBView {
     }
   }
 
+  mountSvgCharacters() {
+    const shopChar = this.$('#shopHeroChar');
+    if (shopChar && !shopChar.querySelector('svg')) {
+      shopChar.innerHTML = buildShopkeeperSvg();
+    }
+    const questsChar = this.$('#questsHeroChar');
+    if (questsChar && !questsChar.querySelector('svg')) {
+      questsChar.innerHTML = buildAdventurerSvg();
+    }
+    const clashChar = this.$('#clashHeroChar');
+    if (clashChar && !clashChar.querySelector('svg')) {
+      clashChar.innerHTML = buildClashChallengersSvg();
+    }
+  }
+
+  _emitBotEvent(eventType, detail = {}) {
+    if (this.companionBotView && typeof this.companionBotView.handleGameEvent === 'function') {
+      this.companionBotView.handleGameEvent(eventType, detail);
+    }
+  }
+
+  switchArchiveTab(tab = 'cards') {
+    const normalized = tab === 'collection' ? 'cards' : tab;
+    this._activeArchiveTab = normalized;
+    const isVi = this._isVi();
+    this.$$('[data-archive-tab]').forEach(btn => {
+      const k = btn.dataset.archiveTab;
+      btn.classList.toggle('is-active', k === normalized);
+      if (k === 'cards') btn.textContent = isVi ? '🃏 Thẻ bài (Cards)' : '🃏 Cards';
+      if (k === 'items') btn.textContent = isVi ? '🧿 Vật phẩm (Items)' : '🧿 Items';
+    });
+
+    const invList = this.$('#invList');
+    const invItemsPanel = this.$('#invItemsPanel');
+    const invDetail = this.$('#invDetail');
+    if (invDetail) invDetail.hidden = true;
+    if (invList) invList.hidden = normalized !== 'cards';
+    if (invItemsPanel) invItemsPanel.hidden = normalized !== 'items';
+
+    if (normalized === 'cards' && typeof this.onRenderInventory === 'function') {
+      this.onRenderInventory();
+    }
+    if (normalized === 'items') {
+      this.renderInventoryItems();
+    }
+  }
+
+  renderInventoryItems() {
+    const pm = this.userProfileModel;
+    const isVi = this._isVi();
+    const summaryBar = this.$('#invItemsSummaryBar');
+    if (summaryBar && pm) {
+      summaryBar.replaceChildren();
+      [
+        `🎟️ ${isVi ? 'Vé Quay X10' : '10X Tickets'}: ${pm.getTicketsX10()}`,
+        `🧪 ${isVi ? 'Bình Hồi Tim' : 'Heart Potions'}: ${pm.getHeartPotions()}`,
+        `🧿 ${isVi ? 'Tổng Bùa' : 'Total Charms'}: ${pm.getTotalOwnedCharms()}`,
+        `❤️ ${pm.getHearts()}/${pm.getMaxHearts()}`
+      ].forEach(txt => {
+        const pill = document.createElement('span');
+        pill.className = 'pb-stat-pill';
+        pill.textContent = txt;
+        summaryBar.appendChild(pill);
+      });
+    }
+    this.renderCharmVault();
+  }
+
+  switchAchievementsTab(tab = 'codex') {
+    this._activeAchTab = tab;
+    const isVi = this._isVi();
+    this.$$('[data-ach-tab]').forEach(btn => {
+      const k = btn.dataset.achTab;
+      btn.classList.toggle('is-active', k === tab);
+      if (k === 'codex') btn.textContent = isVi ? '📖 Bộ sưu tập (Codex)' : '📖 Codex';
+      if (k === 'badges') btn.textContent = isVi ? '🏅 Huy hiệu (Badges)' : '🏅 Badges';
+    });
+
+    const invCodex = this.$('#invCodex');
+    const invBadges = this.$('#invBadges');
+    if (invCodex) invCodex.hidden = tab !== 'codex';
+    if (invBadges) invBadges.hidden = tab !== 'badges';
+
+    if (tab === 'codex') this.renderCodex();
+    if (tab === 'badges') this.renderBadgesStandalone();
+  }
+
+  renderBadgesStandalone() {
+    const container = this.$('#invBadges');
+    if (!container || !this.userProfileModel) return;
+    container.replaceChildren();
+    this._renderBadgesTab(container, this.userProfileModel, this._isVi(), { standalone: true });
+  }
+
+  switchShopTab(tab = 'items') {
+    const normalized = tab === 'charms' ? 'items' : tab;
+    this._activeShopTab = normalized;
+    const isVi = this._isVi();
+    this.$$('[data-shop-tab]').forEach(btn => {
+      const k = btn.dataset.shopTab;
+      btn.classList.toggle('is-active', k === normalized);
+      if (k === 'items') btn.textContent = isVi ? '🛍️ Quầy vật phẩm' : '🛍️ Item Shop';
+      if (k === 'market') btn.textContent = isVi ? '⚒️ Chợ / Rèn & Bán thẻ' : '⚒️ Market / Forge';
+    });
+
+    const itemsPanel = this.$('#shopItemsPanel');
+    const marketPanel = this.$('#invMarket');
+    if (itemsPanel) itemsPanel.hidden = normalized !== 'items';
+    if (marketPanel) marketPanel.hidden = normalized !== 'market';
+
+    if (normalized === 'items') {
+      this.renderShop();
+    } else if (normalized === 'market') {
+      this.renderMarketForge();
+    }
+  }
+
   // =========================================================================
-  // 1. SHOP MODAL (#shopDlg)
+  // 1. SHOP VIEW (#shopView)
   // =========================================================================
   openShop() {
+    if (typeof this.onNavigateTab === 'function') {
+      this.onNavigateTab('shop');
+      return;
+    }
     const dlg = this.$('#shopDlg');
-    if (!dlg) return;
-    this.renderShop();
-    if (!dlg.open) dlg.showModal();
+    if (dlg) {
+      this.renderShop();
+      if (!dlg.open) dlg.showModal();
+    } else {
+      this.renderShop();
+    }
   }
 
   renderShop() {
@@ -274,17 +433,105 @@ export class PhaseBView {
         };
         foot.append(bBuy, bUse);
       } else {
+        const ownedCount = typeof pm.getOwnedCharmCount === 'function' ? pm.getOwnedCharmCount(id) : 0;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'btn pb-buy-btn';
-        btn.textContent = `${isVi ? 'Mua & Kích hoạt' : 'Buy & Activate'} · ${item.price} 💎`;
+        btn.textContent = `${isVi ? 'Mua vào Kho' : 'Buy to Vault'} · ${item.price} 💎`;
         btn.onclick = () => this._handleBuy(id, 1);
-        foot.append(btn);
+        const ownedPill = document.createElement('span');
+        ownedPill.className = 'pb-stat-pill charm-owned-pill';
+        ownedPill.textContent = isVi ? `Trong kho: ${ownedCount}` : `Owned: ${ownedCount}`;
+        foot.append(btn, ownedPill);
       }
 
       card.append(head, foot);
       grid.appendChild(card);
     });
+
+    this.renderShopBotCosmetics();
+  }
+
+  renderShopBotCosmetics() {
+    const grid = this.$('#shopBotCosmeticsGrid');
+    if (!grid || !this.companionBotModel) return;
+    const isVi = this._isVi();
+    const titleEl = this.$('#shopBotCosmeticsTitle');
+    if (titleEl) {
+      titleEl.textContent = isVi ? '🤖 Thời trang & Phụ kiện cho Lumi' : '🤖 Lumi Wardrobe & Skins';
+    }
+    grid.replaceChildren();
+    const bot = this.companionBotModel;
+    const list = [...BOT_ITEMS]
+      .filter(i => !i.defaultOwned)
+      .sort((a, b) => Number(bot.isOwned(a.id)) - Number(bot.isOwned(b.id)))
+      .slice(0, 12);
+
+    list.forEach(item => {
+      const owned = bot.isOwned(item.id);
+      const card = document.createElement('div');
+      card.className = `bot-shop-card rar-${item.rarity}` + (owned ? ' is-owned' : '');
+
+      const head = document.createElement('div');
+      head.className = 'bot-shop-head';
+      const lbl = BOT_SLOT_LABELS[item.slot] || { icon: '✨' };
+      head.innerHTML = `<span class="bot-shop-name">${lbl.icon} ${isVi ? item.nameVi : item.nameEn}</span><span class="bot-rar-tag">${item.rarity.toUpperCase()}</span>`;
+
+      const foot = document.createElement('div');
+      foot.className = 'bot-shop-foot';
+      if (owned) {
+        const eqBtn = document.createElement('button');
+        eqBtn.type = 'button';
+        eqBtn.className = 'btn ghost sm';
+        const isEq = bot.getState().equipped?.[item.slot] === item.id;
+        eqBtn.textContent = isEq ? (isVi ? '✓ Đang dùng' : '✓ Equipped') : (isVi ? 'Trang bị' : 'Equip');
+        eqBtn.disabled = isEq;
+        eqBtn.onclick = () => {
+          bot.equipItem(item.id);
+          this._emitBotEvent('cosmetic_equip', { item });
+          this.renderShopBotCosmetics();
+        };
+        foot.appendChild(eqBtn);
+      } else {
+        const bGem = document.createElement('button');
+        bGem.type = 'button';
+        bGem.className = 'btn sm';
+        bGem.textContent = `${item.priceGems} 💎`;
+        bGem.onclick = () => this._handleBuyCosmetic(item.id, 'gems');
+
+        const bDust = document.createElement('button');
+        bDust.type = 'button';
+        bDust.className = 'btn ghost sm';
+        bDust.textContent = `${item.priceDust} ✨`;
+        bDust.onclick = () => this._handleBuyCosmetic(item.id, 'dust');
+
+        foot.append(bGem, bDust);
+      }
+      card.append(head, foot);
+      grid.appendChild(card);
+    });
+  }
+
+  _handleBuyCosmetic(itemId, currency) {
+    if (this._buyingCosmetic || !this.companionBotModel) return;
+    this._buyingCosmetic = true;
+    try {
+      const isVi = this._isVi();
+      const r = this.companionBotModel.buyItem(itemId, currency);
+      if (!r.success) {
+        this._toast(r.error === 'not_enough_dust'
+          ? (isVi ? '✨ Không đủ Fate Dust!' : '✨ Not enough Fate Dust!')
+          : (isVi ? '💎 Không đủ Gem!' : '💎 Not enough Gems!'));
+        return;
+      }
+      this._chime();
+      this._toast(isVi ? `🎉 Đã mở khóa & trang bị ${r.item.nameVi}!` : `🎉 Unlocked & equipped ${r.item.nameEn}!`);
+      this._emitBotEvent('cosmetic_buy', { item: r.item });
+      this.renderShop();
+      this.refreshAllBadges();
+    } finally {
+      this._buyingCosmetic = false;
+    }
   }
 
   _handleBuy(itemId, qty) {
@@ -298,21 +545,200 @@ export class PhaseBView {
     }
     this._chime();
     const item = SHOP_ITEMS[itemId];
+    if (res.storedInVault) {
+      this._toast(isVi
+        ? `🧿 Đã thêm ${qty}× ${item.nameVi} vào Kho Bùa (chưa kích hoạt)!`
+        : `🧿 Stored ${qty}× ${item.nameEn} in My Charms (not activated yet)!`);
+    } else {
+      this._toast(isVi
+        ? `✅ Đã mua ${qty}× ${item.nameVi}!`
+        : `✅ Purchased ${qty}× ${item.nameEn}!`);
+    }
+    this.switchShopTab(this._activeShopTab || 'items');
+    this.refreshAllBadges();
+  }
+
+  renderCharmVault() {
+    const pm = this.userProfileModel;
+    const isVi = this._isVi();
+    const activeWrap = this.$('#charmVaultActive');
+    const grid = this.$('#charmVaultGrid');
+    if (!grid || !pm) return;
+
+    const active = typeof pm.getActiveCharm === 'function' ? pm.getActiveCharm() : pm.getLuckBuff();
+    const owned = typeof pm.getOwnedCharms === 'function' ? pm.getOwnedCharms() : {};
+
+    if (activeWrap) {
+      activeWrap.replaceChildren();
+      if (active) {
+        const box = document.createElement('div');
+        box.className = 'charm-active-banner is-active';
+        const nm = isVi ? (active.nameVi || active.name) : (active.nameEn || active.name);
+        box.innerHTML = `<span class="charm-active-ico">🍀</span><div><strong>${isVi ? 'Đang kích hoạt:' : 'Active Charm:'} ${nm}</strong><div class="pb-card-desc">+${active.luckBonus ?? active.bonusPct}% Luck · ${isVi ? `Còn lại ${active.remainingSpins} lượt quay` : `${active.remainingSpins} spins remaining`}</div></div>`;
+        activeWrap.appendChild(box);
+      } else {
+        const box = document.createElement('div');
+        box.className = 'charm-active-banner is-empty';
+        box.innerHTML = `<span class="charm-active-ico">🧿</span><div><strong>${isVi ? 'Chưa có bùa nào đang kích hoạt' : 'No charm currently active'}</strong><div class="pb-card-desc">${isVi ? 'Chọn bùa trong kho bên dưới để kích hoạt hiệu ứng tăng Luck.' : 'Activate a charm from your vault below to apply its Luck bonus.'}</div></div>`;
+        activeWrap.appendChild(box);
+      }
+    }
+
+    grid.replaceChildren();
+    ['charm_basic', 'charm_advanced', 'charm_x2'].forEach(id => {
+      const item = SHOP_ITEMS[id];
+      if (!item) return;
+      const count = Math.max(0, Math.floor(Number(owned[id]) || 0));
+      const isCurrent = Boolean(active && active.id === id);
+
+      const card = document.createElement('div');
+      card.className = 'pb-card charm-vault-card' + (isCurrent ? ' is-featured' : '') + (count === 0 ? ' is-empty' : '');
+      card.dataset.charmId = id;
+
+      const head = document.createElement('div');
+      head.className = 'pb-card-head';
+      const ico = document.createElement('span');
+      ico.className = 'pb-card-ico';
+      ico.textContent = item.icon;
+      const wrap = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'pb-card-title';
+      title.textContent = isVi ? item.nameVi : item.nameEn;
+      const desc = document.createElement('div');
+      desc.className = 'pb-card-desc';
+      desc.textContent = `+${item.luckBonus}% Luck · ${item.spins} ${isVi ? 'lượt quay' : 'spins'}`;
+      wrap.append(title, desc);
+      head.append(ico, wrap);
+
+      const foot = document.createElement('div');
+      foot.className = 'pb-card-foot';
+
+      const countPill = document.createElement('span');
+      countPill.className = 'pb-stat-pill charm-count-pill';
+      countPill.textContent = `×${count}`;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = count > 0 ? 'btn pb-buy-btn charm-activate-btn' : 'btn ghost pb-buy-btn charm-activate-btn';
+      btn.disabled = count < 1;
+      btn.textContent = isCurrent
+        ? (isVi ? 'Cộng dồn (+lượt)' : 'Stack (+spins)')
+        : (isVi ? 'Kích hoạt' : 'Activate');
+      btn.onclick = () => this._handleActivateCharm(id);
+
+      foot.append(countPill, btn);
+      card.append(head, foot);
+      grid.appendChild(card);
+    });
+  }
+
+  _openCharmConfirm({ title, message, confirmLabel, cancelLabel, onConfirm }) {
+    const dlg = this.$('#charmConfirmDlg');
+    const titleEl = this.$('#charmConfirmTitle');
+    const textEl = this.$('#charmConfirmText');
+    const btnOk = this.$('#btnCharmConfirm');
+    const btnCancel = this.$('#btnCharmCancel');
+    if (!dlg || !btnOk || !btnCancel) {
+      if (typeof confirm === 'function' && confirm(message)) onConfirm();
+      return;
+    }
+    if (titleEl) titleEl.textContent = title;
+    if (textEl) textEl.textContent = message;
+    btnOk.textContent = confirmLabel;
+    btnCancel.textContent = cancelLabel;
+    btnCancel.onclick = () => {
+      try { dlg.close(); } catch (_) { dlg.removeAttribute('open'); }
+    };
+    btnOk.onclick = () => {
+      try { dlg.close(); } catch (_) { dlg.removeAttribute('open'); }
+      onConfirm();
+    };
+    if (!dlg.open && typeof dlg.showModal === 'function') {
+      dlg.showModal();
+    }
+  }
+
+  _handleActivateCharm(charmId) {
+    const pm = this.userProfileModel;
+    const isVi = this._isVi();
+    const res = pm.activateCharmFromVault(charmId, { mode: 'auto' });
+
+    if (res.needsConfirm) {
+      const curName = isVi ? (res.currentCharm.nameVi || res.currentCharm.name) : (res.currentCharm.nameEn || res.currentCharm.name);
+      const nextName = isVi ? res.nextCharm.nameVi : res.nextCharm.nameEn;
+
+      if (res.action === 'stack') {
+        this._openCharmConfirm({
+          title: isVi ? '🧿 Cộng dồn Bùa đang dùng?' : '🧿 Stack Active Charm?',
+          message: isVi
+            ? `Bùa "${curName}" đang kích hoạt (còn ${res.currentCharm.remainingSpins} lượt). Bạn có muốn cộng dồn thêm ${res.nextCharm.spins} lượt không? (Tổng: ${res.currentCharm.remainingSpins + res.nextCharm.spins} lượt)`
+            : `"${curName}" is already active (${res.currentCharm.remainingSpins} spins left). Stack +${res.nextCharm.spins} spins? (Total: ${res.currentCharm.remainingSpins + res.nextCharm.spins} spins)`,
+          confirmLabel: isVi ? 'Cộng dồn ngay' : 'Stack Spins',
+          cancelLabel: isVi ? 'Hủy' : 'Cancel',
+          onConfirm: () => {
+            const done = pm.activateCharmFromVault(charmId, { mode: 'stack' });
+            if (done.success) {
+              this._chime();
+              this._toast(isVi
+                ? `🍀 Đã cộng dồn ${nextName}! Còn ${done.activeCharm.remainingSpins} lượt.`
+                : `🍀 Stacked ${nextName}! ${done.activeCharm.remainingSpins} spins left.`);
+              this.renderInventoryItems();
+              this.refreshAllBadges();
+            }
+          }
+        });
+      } else {
+        this._openCharmConfirm({
+          title: isVi ? '⚠️ Thay thế Bùa đang kích hoạt?' : '⚠️ Replace Active Charm?',
+          message: isVi
+            ? `Bùa "${curName}" (còn ${res.currentCharm.remainingSpins} lượt, +${res.currentCharm.luckBonus}% Luck) sẽ bị thay thế bởi "${nextName}" (+${res.nextCharm.luckBonus}% Luck, ${res.nextCharm.spins} lượt). Bạn có chắc chắn muốn thay thế?`
+            : `"${curName}" (${res.currentCharm.remainingSpins} spins left, +${res.currentCharm.luckBonus}% Luck) will be replaced by "${nextName}" (+${res.nextCharm.luckBonus}% Luck, ${res.nextCharm.spins} spins). Continue?`,
+          confirmLabel: isVi ? 'Thay thế bùa' : 'Replace Charm',
+          cancelLabel: isVi ? 'Giữ bùa cũ' : 'Keep Current',
+          onConfirm: () => {
+            const done = pm.activateCharmFromVault(charmId, { mode: 'replace' });
+            if (done.success) {
+              this._chime();
+              this._toast(isVi
+                ? `🔄 Đã thay bằng ${nextName} (+${done.activeCharm.luckBonus}% Luck · ${done.activeCharm.remainingSpins} lượt)!`
+                : `🔄 Replaced with ${nextName} (+${done.activeCharm.luckBonus}% Luck · ${done.activeCharm.remainingSpins} spins)!`);
+              this.renderInventoryItems();
+              this.refreshAllBadges();
+            }
+          }
+        });
+      }
+      return;
+    }
+
+    if (!res.success) {
+      this._toast(isVi ? 'Không còn bùa này trong kho!' : 'No charm available in vault!');
+      return;
+    }
+
+    const item = SHOP_ITEMS[charmId];
+    this._chime();
     this._toast(isVi
-      ? `✅ Đã mua ${qty}× ${item.nameVi}!`
-      : `✅ Purchased ${qty}× ${item.nameEn}!`);
-    this.renderShop();
+      ? `🍀 Đã kích hoạt ${item.nameVi} (+${item.luckBonus}% Luck · ${item.spins} lượt)!`
+      : `🍀 Activated ${item.nameEn} (+${item.luckBonus}% Luck · ${item.spins} spins)!`);
+    this.renderInventoryItems();
     this.refreshAllBadges();
   }
 
   // =========================================================================
-  // 2. SKILL TREE MODAL (#skillTreeDlg)
+  // 2. SKILL TREE VIEW (#skillTreeView — RPG / PvP Connected Track Layout)
   // =========================================================================
   openSkillTree() {
     const dlg = this.$('#skillTreeDlg');
-    if (!dlg) return;
     this.renderSkillTree();
-    if (!dlg.open) dlg.showModal();
+    if (dlg && !dlg.open && typeof dlg.showModal === 'function') {
+      dlg.showModal();
+    }
+  }
+
+  _formatNodeBonusPreview(branch, level) {
+    if (level <= 0) return branch.formatLevel(0);
+    return branch.formatLevel(level);
   }
 
   renderSkillTree() {
@@ -321,22 +747,35 @@ export class PhaseBView {
     const titleEl = this.$('#skillTreeDlgTitle');
     if (titleEl) titleEl.textContent = isVi ? '🌳 Cây Kỹ Năng (Skill Tree)' : '🌳 Skill Tree';
 
+    const sp = pm.getUnspentSP();
+    const totalAvailable = SKILL_BRANCHES.reduce((sum, b) => sum + (Number(b.maxLevel) || 5), 0);
+    const totalUnlocked = SKILL_BRANCHES.reduce((sum, b) => sum + Math.min(Number(b.maxLevel) || 5, pm.getSkillLevel(b.id)), 0);
+    const overallPct = totalAvailable > 0 ? Math.round((totalUnlocked / totalAvailable) * 100) : 0;
+
     const summary = this.$('#skillSummaryBar');
     if (summary) {
-      const sp = pm.getUnspentSP();
-      const totalSpent = SKILL_BRANCHES.reduce((s, b) => s + pm.getSkillLevel(b.id), 0);
       summary.replaceChildren();
+      const topRow = document.createElement('div');
+      topRow.className = 'skill-status-metrics';
       [
-        `⭐ SP: ${sp}`,
-        `${isVi ? 'Đã nâng' : 'Invested'}: ${totalSpent} / 20 SP`,
-        `🍀 +${pm.getLuckSkillBonus()}% / 10% max`,
-        `❤️ Max: ${pm.getMaxHearts()}`
-      ].forEach(txt => {
+        { text: isVi ? `✨ ${sp} SP khả dụng` : `✨ ${sp} SP available`, cls: 'is-gold' },
+        { text: isVi ? `${totalUnlocked} / ${totalAvailable} unlocked (${overallPct}%)` : `${totalUnlocked} / ${totalAvailable} unlocked (${overallPct}%)`, cls: 'is-cyan' },
+        { text: `🍀 +${pm.getLuckSkillBonus()}% / 10% max`, cls: '' },
+        { text: `❤️ Max: ${pm.getMaxHearts()}`, cls: '' }
+      ].forEach(info => {
         const pill = document.createElement('span');
-        pill.className = 'pb-stat-pill';
-        pill.textContent = txt;
-        summary.appendChild(pill);
+        pill.className = `pb-stat-pill ${info.cls}`.trim();
+        pill.textContent = info.text;
+        topRow.appendChild(pill);
       });
+
+      const progBar = document.createElement('div');
+      progBar.className = 'pb-progress-bar skill-overall-progress';
+      const fill = document.createElement('i');
+      fill.style.width = `${overallPct}%`;
+      progBar.appendChild(fill);
+
+      summary.append(topRow, progBar);
     }
 
     const grid = this.$('#skillBranchesGrid');
@@ -344,67 +783,121 @@ export class PhaseBView {
     grid.replaceChildren();
 
     SKILL_BRANCHES.forEach(branch => {
-      const lv = pm.getSkillLevel(branch.id);
-      const isMax = lv >= branch.maxLevel;
-      const canUp = !isMax && pm.getUnspentSP() >= 1;
+      const maxLv = Number(branch.maxLevel) || 5;
+      const lv = Math.max(0, Math.min(maxLv, pm.getSkillLevel(branch.id)));
+      const isMax = lv >= maxLv;
 
-      const card = document.createElement('div');
-      card.className = 'skill-card' + (isMax ? ' is-max' : '');
+      const trackCard = document.createElement('div');
+      trackCard.className = 'skill-branch-track' + (isMax ? ' is-max' : '');
+      trackCard.dataset.branchId = branch.id;
 
+      // Branch Header
       const head = document.createElement('div');
-      head.className = 'skill-card-head';
-      head.innerHTML = `<span class="pb-card-ico">${branch.icon}</span><div><div class="pb-card-title">${isVi ? branch.nameVi : branch.nameEn}</div><div class="pb-card-desc">${isVi ? branch.descVi : branch.descEn}</div></div>`;
+      head.className = 'skill-branch-head';
+      const titleWrap = document.createElement('div');
+      titleWrap.className = 'skill-branch-title-wrap';
+      titleWrap.innerHTML = `<span class="pb-card-ico">${branch.icon}</span><div><div class="pb-card-title">${isVi ? branch.nameVi : branch.nameEn}</div><div class="pb-card-desc">${isVi ? branch.descVi : branch.descEn}</div></div>`;
+      const curPill = document.createElement('span');
+      curPill.className = 'skill-branch-level-pill';
+      curPill.textContent = `Lv.${lv}/${maxLv} · ${branch.formatLevel(lv)}`;
+      head.append(titleWrap, curPill);
 
-      const pips = document.createElement('div');
-      pips.className = 'skill-pips';
-      for (let i = 1; i <= branch.maxLevel; i++) {
-        const pip = document.createElement('span');
-        pip.className = 'skill-pip' + (i <= lv ? ' is-filled' : '');
-        pip.textContent = i <= lv ? '★' : '☆';
-        pips.appendChild(pip);
+      // Connected Track 1 -> 2 -> 3 -> 4 -> 5
+      const trackRow = document.createElement('div');
+      trackRow.className = 'skill-node-track';
+
+      for (let i = 1; i <= maxLv; i++) {
+        const isUnlocked = i <= lv;
+        const isNext = i === lv + 1 && !isMax;
+        const stateCls = isUnlocked ? 'is-unlocked' : (isNext ? 'is-next' : 'is-locked');
+
+        const node = document.createElement('div');
+        node.className = `skill-node ${stateCls}`;
+        node.dataset.level = String(i);
+
+        const iconEl = document.createElement('div');
+        iconEl.className = 'skill-node-icon';
+        iconEl.textContent = branch.icon;
+
+        const lvlPill = document.createElement('span');
+        lvlPill.className = 'skill-node-lvl';
+        lvlPill.textContent = `Lv.${i}/${maxLv}`;
+
+        const bonusEl = document.createElement('div');
+        bonusEl.className = 'skill-node-bonus';
+        bonusEl.textContent = this._formatNodeBonusPreview(branch, i);
+
+        const statusEl = document.createElement('div');
+        statusEl.className = 'skill-node-status';
+        if (isUnlocked) {
+          statusEl.textContent = isVi ? '✓ Đã mở khóa' : '✓ Unlocked';
+        } else if (isNext) {
+          statusEl.textContent = isVi ? 'Tiếp theo' : 'Next tier';
+        } else {
+          statusEl.textContent = isVi ? `Cần Lv.${i - 1}` : `Req. Lv.${i - 1}`;
+        }
+
+        node.append(iconEl, lvlPill, bonusEl, statusEl);
+
+        if (isNext) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn sm skill-upgrade-btn';
+          btn.disabled = sp < 1 || this._upgradingSkill;
+          btn.textContent = isVi ? 'Nâng cấp (1 SP)' : 'Upgrade (1 SP)';
+          btn.onclick = () => {
+            if (this._upgradingSkill) return;
+            this._upgradingSkill = true;
+            btn.disabled = true;
+            try {
+              const r = pm.upgradeSkillNode(branch.id);
+              if (r && r.success) {
+                if (this.audioView && typeof this.audioView.playSkillUpgrade === 'function') this.audioView.playSkillUpgrade();
+                else this._chime();
+                this._toast(isVi
+                  ? `🌳 Đã nâng ${branch.nameVi} lên cấp ${r.level}!`
+                  : `🌳 Upgraded ${branch.nameEn} to Lv.${r.level}!`);
+                this._emitBotEvent('skill_upgrade', { branch, level: r.level });
+                this.renderSkillTree();
+                this.refreshAllBadges();
+              } else {
+                this._toast(isVi ? '✨ Không đủ SP hoặc đã đạt cấp tối đa!' : '✨ Not enough SP or already maxed!');
+                this.renderSkillTree();
+              }
+            } finally {
+              this._upgradingSkill = false;
+            }
+          };
+          node.appendChild(btn);
+        }
+
+        trackRow.appendChild(node);
+
+        if (i < maxLv) {
+          const connector = document.createElement('div');
+          connector.className = 'skill-connector' + (i < lv ? ' is-active' : (i === lv ? ' is-next' : ''));
+          connector.setAttribute('aria-hidden', 'true');
+          trackRow.appendChild(connector);
+        }
       }
 
-      const foot = document.createElement('div');
-      foot.className = 'skill-card-foot';
-      const curText = document.createElement('span');
-      curText.className = 'skill-current-val';
-      curText.textContent = `${lv}/${branch.maxLevel} · ${branch.formatLevel(lv)}`;
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = isMax ? 'btn ghost pb-buy-btn' : 'btn pb-buy-btn';
-      btn.disabled = !canUp;
-      btn.textContent = isMax
-        ? (isVi ? 'Tối đa' : 'MAX')
-        : (isVi ? 'Nâng (1 SP)' : 'Upgrade (1 SP)');
-      btn.onclick = () => {
-        const r = pm.upgradeSkillNode(branch.id);
-        if (r.success) {
-          if (this.audioView && typeof this.audioView.playSkillUpgrade === 'function') this.audioView.playSkillUpgrade();
-          else this._chime();
-          this._toast(isVi
-            ? `🌳 Đã nâng ${branch.nameVi} lên cấp ${r.level}!`
-            : `🌳 Upgraded ${branch.nameEn} to Lv.${r.level}!`);
-          this.renderSkillTree();
-          this.refreshAllBadges();
-        }
-      };
-
-      foot.append(curText, btn);
-      card.append(head, pips, foot);
-      grid.appendChild(card);
+      trackCard.append(head, trackRow);
+      grid.appendChild(trackCard);
     });
   }
 
   // =========================================================================
-  // 3. QUESTS MODAL (#questDlg — 3 Tabs: Check-In / Daily / Weekly)
+  // 3. QUESTS VIEW (#questsView — 3 Tabs: Check-In / Daily / Weekly)
   // =========================================================================
   openQuests() {
     const dlg = this.$('#questDlg');
-    if (!dlg) return;
-    this.userProfileModel.ensureQuestResets();
+    if (this.userProfileModel && typeof this.userProfileModel.ensureQuestResets === 'function') {
+      this.userProfileModel.ensureQuestResets();
+    }
     this.renderQuests();
-    if (!dlg.open) dlg.showModal();
+    if (dlg && !dlg.open && typeof dlg.showModal === 'function') {
+      dlg.showModal();
+    }
   }
 
   renderQuests() {
@@ -439,7 +932,11 @@ export class PhaseBView {
     }
   }
 
-  _renderBadgesTab(container, pm, isVi) {
+  _renderBadgesTab(container, pm, isVi, { standalone = false } = {}) {
+    const rerenderBadges = () => {
+      if (standalone) this.renderBadgesStandalone();
+      else this.renderQuests();
+    };
     const bs = pm.getBadgesState();
     const unlockedCount = BADGES.filter(b => Boolean(bs.unlocked[b.id])).length;
     const totalCount = BADGES.length;
@@ -481,7 +978,7 @@ export class PhaseBView {
       chip.textContent = isVi ? t.labelVi : t.labelEn;
       chip.onclick = () => {
         this._activeBadgeTier = t.id;
-        this.renderQuests();
+        rerenderBadges();
       };
       filterRow.appendChild(chip);
     });
@@ -554,7 +1051,7 @@ export class PhaseBView {
             this._toast(isVi
               ? `🎉 Đã nhận thưởng ${badge.name_vi}: ${formatBadgeReward(badge.reward, true)}`
               : `🎉 Claimed ${badge.name_en}: ${formatBadgeReward(badge.reward, false)}`);
-            this.renderQuests();
+            rerenderBadges();
             this.refreshAllBadges();
           }
         };
@@ -574,7 +1071,7 @@ export class PhaseBView {
           this._toast(isEquipped
             ? (isVi ? 'Đã gỡ huy hiệu khỏi Profile.' : 'Unequipped badge.')
             : (isVi ? `🏅 Đã gắn ${badge.icon} ${badge.name_vi} lên Profile!` : `🏅 Equipped ${badge.icon} ${badge.name_en}!`));
-          this.renderQuests();
+          rerenderBadges();
           this.refreshAllBadges();
         };
         btns.appendChild(btnEquip);
@@ -649,6 +1146,7 @@ export class PhaseBView {
         if (this.cardView && typeof this.cardView.confetti === 'function') {
           this.cardView.confetti(res.streakDay === 7 ? 180 : 60, ['#ffd700', '#38bdf8', '#ffffff']);
         }
+        this._emitBotEvent('checkin_claimed', { streakDay: res.streakDay, reward: res.reward });
         this.renderQuests();
         this.refreshAllBadges();
       }
@@ -714,6 +1212,7 @@ export class PhaseBView {
           this._toast(isVi
             ? `🎉 Đã nhận thưởng: ${def.rewardLabelVi}!`
             : `🎉 Claimed: ${def.rewardLabelEn}!`);
+          this._emitBotEvent(kind === 'weekly' ? 'weekly_quest_done' : 'daily_quest_done', { quest: def });
           this.renderQuests();
           this.refreshAllBadges();
         }
@@ -952,11 +1451,13 @@ export class PhaseBView {
   }
 
   openClashArena() {
+    if (typeof this.onNavigateTab === 'function') {
+      this.onNavigateTab('clash');
+      return;
+    }
     const dlg = this.$('#clashDlg');
     if (!dlg) {
-      this.switchMuseumTab('clash');
-      const invDlg = this.$('#invDlg');
-      if (invDlg && !invDlg.open) invDlg.showModal();
+      this.renderClashMode(this.$('#invClash'));
       return;
     }
     this.renderClashMode(this.$('#clashDlgBody'));

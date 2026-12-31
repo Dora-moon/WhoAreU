@@ -27,6 +27,13 @@ import {
   normalizePhaseBState
 } from './PhaseBConstants.js';
 import { BADGES, BADGE_MAP } from '../data/Badges.js';
+import {
+  findGiftCode,
+  isGiftCodeExpired,
+  normalizeGiftCode,
+  resolveGiftCharmId,
+  formatGiftRewardsSummary
+} from '../data/GiftCodes.js';
 
 /**
  * ~195 UN-recognized countries grouped into 6 regions + 'any'.
@@ -465,9 +472,10 @@ export const I18N = {
     title: 'WAY · Who Are You',
     subtitle: 'The Fate Gacha Game',
     invTip: 'Museum of Curiosities',
-    gemTip: 'Diamonds & Gems — Used for Timeline Spins (Click for +1600 Daily Bonus)',
+    gemTip: 'Diamonds & Gems — Earn via Quests or Gift Codes',
     exportedBadge: '📤 Shared / Exported',
-    notEnoughGems: '💎 Not enough Gems! (Need {cost} Gems). Click 💎 to claim +1600 bonus!',
+    notEnoughGems: '💎 Not enough Gems! (Need {cost} Gems). Complete Quests or redeem a Gift Code!',
+    gemBalanceInfo: '💎 Current balance: {gems} Gems. Complete Quests or redeem a Gift Code to earn more!',
     bonusClaimed: '✨ +1600 Gems Daily Bonus claimed! Ready to spin!',
     langTip: 'Language / Ngôn ngữ',
     themeTip: 'Toggle theme',
@@ -639,9 +647,10 @@ export const I18N = {
     title: 'WAY · Who Are You',
     subtitle: 'The Fate Gacha Game',
     invTip: 'Bảo tàng Vật thể Kỳ quặc',
-    gemTip: 'Kim Cương & Gem — Dùng để quay dòng thời gian (Bấm để nhận +1600 Gem thưởng)',
+    gemTip: 'Kim Cương & Gem — Nhận thêm qua Nhiệm vụ hoặc Gift Code',
     exportedBadge: '📤 Đã xuất chia sẻ',
-    notEnoughGems: '💎 Không đủ Gem! (Cần {cost} Gem). Bấm vào biểu tượng 💎 để nhận +1600 Gem miễn phí!',
+    notEnoughGems: '💎 Không đủ Gem! (Cần {cost} Gem). Hãy làm Nhiệm vụ hoặc nhập Gift Code để nhận thêm!',
+    gemBalanceInfo: '💎 Số dư hiện tại: {gems} Gem. Hãy làm Nhiệm vụ hoặc nhập Gift Code để nhận thêm!',
     bonusClaimed: '✨ Đã nhận +1600 Gem thưởng hàng ngày! Tha hồ quay thẻ!',
     langTip: 'Language / Ngôn ngữ',
     themeTip: 'Đổi giao diện',
@@ -901,12 +910,17 @@ export class UserProfileModel {
     // Secret Admin Mode state — unlocked by the trigger profile below.
     this.isAdmin = false;
 
-    // Companion Bot v2.0, Personal Gacha Stats & Low-FX Mode
+    // Companion Bot v2.0, Personal Gacha Stats, Gift Codes & Low-FX Mode
     this.companionBotModel = null;
     this.lowFxKey = 'wg_low_fx';
     this.gachaStatsKey = 'wg_gacha_stats';
+    this.giftCodesKey = 'wg_redeemed_gift_codes';
     this.lowFx = Boolean(this._load(this.lowFxKey, false));
     this.gachaStats = this._normalizeGachaStats(this._load(this.gachaStatsKey, {}));
+    const savedCodes = this._load(this.giftCodesKey, []);
+    this.redeemedGiftCodes = Array.isArray(savedCodes)
+      ? [...new Set(savedCodes.map(normalizeGiftCode).filter(Boolean))]
+      : [];
 
     this.load();
   }
@@ -1070,7 +1084,14 @@ export class UserProfileModel {
       mythicBeatPulse: Boolean(mythicBeatPulse),
       bgmEnabled: Boolean(bgmEnabled),
       bgmUrl,
-      economy: { ...pb.economy, luck_buff: pb.economy.luck_buff ? { ...pb.economy.luck_buff } : null },
+      economy: {
+        ...pb.economy,
+        luck_buff: pb.economy.activeCharm ? { ...pb.economy.activeCharm } : (pb.economy.luck_buff ? { ...pb.economy.luck_buff } : null),
+        ownedCharms: { ...(pb.economy.ownedCharms || { charm_basic: 0, charm_advanced: 0, charm_x2: 0 }) },
+        activeCharm: pb.economy.activeCharm ? { ...pb.economy.activeCharm } : null
+      },
+      ownedCharms: { ...(pb.economy.ownedCharms || { charm_basic: 0, charm_advanced: 0, charm_x2: 0 }) },
+      activeCharm: pb.economy.activeCharm ? { ...pb.economy.activeCharm } : null,
       skill_tree: { sp: pb.skill_tree.sp, nodes: { ...pb.skill_tree.nodes } },
       check_in: { ...pb.check_in },
       daily_quests: {
@@ -1098,6 +1119,7 @@ export class UserProfileModel {
       },
       lowFx: Boolean(this.lowFx),
       gachaStats: this.getGachaStats(),
+      redeemedGiftCodes: this.getRedeemedGiftCodes(),
       companion: this.companionBotModel && typeof this.companionBotModel.getState === 'function'
         ? this.companionBotModel.getState()
         : (this._load('wg_companion_v2', null) || undefined)
@@ -1215,6 +1237,8 @@ export class UserProfileModel {
     // Phase B state hydration / reset
     const hasPhaseB = (
       settingsObj.economy !== undefined ||
+      settingsObj.ownedCharms !== undefined ||
+      settingsObj.activeCharm !== undefined ||
       settingsObj.skill_tree !== undefined ||
       settingsObj.check_in !== undefined ||
       settingsObj.daily_quests !== undefined ||
@@ -1225,6 +1249,8 @@ export class UserProfileModel {
     if (hasPhaseB) {
       this.phaseB = normalizePhaseBState({
         economy: settingsObj.economy !== undefined ? settingsObj.economy : this.phaseB.economy,
+        ownedCharms: settingsObj.ownedCharms !== undefined ? settingsObj.ownedCharms : this.phaseB.economy?.ownedCharms,
+        activeCharm: settingsObj.activeCharm !== undefined ? settingsObj.activeCharm : this.phaseB.economy?.activeCharm,
         skill_tree: settingsObj.skill_tree !== undefined ? settingsObj.skill_tree : this.phaseB.skill_tree,
         check_in: settingsObj.check_in !== undefined ? settingsObj.check_in : this.phaseB.check_in,
         daily_quests: settingsObj.daily_quests !== undefined ? settingsObj.daily_quests : this.phaseB.daily_quests,
@@ -1262,6 +1288,16 @@ export class UserProfileModel {
     } else if (isReset) {
       this.gachaStats = this._normalizeGachaStats({});
       this._save(this.gachaStatsKey, this.gachaStats);
+      changed = true;
+    }
+
+    if (Array.isArray(settingsObj.redeemedGiftCodes)) {
+      this.redeemedGiftCodes = [...new Set(settingsObj.redeemedGiftCodes.map(normalizeGiftCode).filter(Boolean))];
+      this._save(this.giftCodesKey, this.redeemedGiftCodes);
+      changed = true;
+    } else if (isReset) {
+      this.redeemedGiftCodes = [];
+      this._save(this.giftCodesKey, []);
       changed = true;
     }
 
@@ -1504,7 +1540,8 @@ export class UserProfileModel {
           total_exports: this.totalExports,
           totalExports: this.totalExports,
           settings: settingsPayload,
-          settings_json: settingsPayload
+          settings_json: settingsPayload,
+          redeemedGiftCodes: this.getRedeemedGiftCodes()
         })
       });
       if (!resp.ok) return null;
@@ -2063,37 +2100,161 @@ export class UserProfileModel {
   }
 
   getLuckBuff() {
-    const b = this.phaseB.economy?.luck_buff;
-    if (!b || Number(b.remainingSpins) <= 0 || Number(b.bonusPct) <= 0) return null;
-    return { ...b };
+    const b = this.phaseB.economy?.activeCharm || this.phaseB.economy?.luck_buff;
+    if (!b || Number(b.remainingSpins) <= 0 || Number(b.luckBonus ?? b.bonusPct) <= 0) return null;
+    const bonus = Number(b.luckBonus ?? b.bonusPct) || 0;
+    return {
+      ...b,
+      name: b.name || b.nameVi || 'Bùa May Mắn',
+      luckBonus: bonus,
+      bonusPct: bonus
+    };
+  }
+
+  getActiveCharm() {
+    return this.getLuckBuff();
+  }
+
+  getOwnedCharms() {
+    const cur = this.phaseB.economy?.ownedCharms || {};
+    return {
+      charm_basic: Math.max(0, Math.floor(Number(cur.charm_basic) || 0)),
+      charm_advanced: Math.max(0, Math.floor(Number(cur.charm_advanced) || 0)),
+      charm_x2: Math.max(0, Math.floor(Number(cur.charm_x2) || 0))
+    };
+  }
+
+  getOwnedCharmCount(charmId) {
+    const owned = this.getOwnedCharms();
+    return Math.max(0, Math.floor(Number(owned[charmId]) || 0));
+  }
+
+  getTotalOwnedCharms() {
+    const owned = this.getOwnedCharms();
+    return Object.values(owned).reduce((sum, n) => sum + (Number(n) || 0), 0);
+  }
+
+  addOwnedCharm(charmId, qty = 1) {
+    const item = SHOP_ITEMS[charmId];
+    if (!item || !item.luckBonus || !item.spins) return 0;
+    if (!this.phaseB.economy.ownedCharms || typeof this.phaseB.economy.ownedCharms !== 'object') {
+      this.phaseB.economy.ownedCharms = { charm_basic: 0, charm_advanced: 0, charm_x2: 0 };
+    }
+    const inc = Math.max(1, Math.floor(Number(qty) || 1));
+    this.phaseB.economy.ownedCharms[charmId] = this.getOwnedCharmCount(charmId) + inc;
+    this._savePhaseB(false);
+    return this.phaseB.economy.ownedCharms[charmId];
+  }
+
+  /**
+   * Rule 1A — Manual Charm Vault Activation:
+   * - If no charm is active: activates immediately & decrements ownedCharms[charmId].
+   * - If same charm is active: stacks remainingSpins if confirmed (mode: 'stack'), else returns { needsConfirm: true, action: 'stack' }.
+   * - If different charm is active: replaces activeCharm if confirmed (mode: 'replace'), else returns { needsConfirm: true, action: 'replace' }.
+   */
+  activateCharmFromVault(charmId, { mode = 'auto' } = {}) {
+    const item = SHOP_ITEMS[charmId];
+    if (!item || !item.luckBonus || !item.spins) {
+      return { success: false, error: 'unknown_charm' };
+    }
+    const count = this.getOwnedCharmCount(charmId);
+    if (count < 1) {
+      return { success: false, error: 'not_owned' };
+    }
+    const current = this.getActiveCharm();
+    if (current) {
+      const isSame = current.id === charmId;
+      if (isSame && mode !== 'stack' && mode !== 'replace') {
+        return {
+          success: false,
+          needsConfirm: true,
+          action: 'stack',
+          currentCharm: current,
+          nextCharm: { id: item.id, nameVi: item.nameVi, nameEn: item.nameEn, luckBonus: item.luckBonus, spins: item.spins }
+        };
+      }
+      if (!isSame && mode !== 'replace') {
+        return {
+          success: false,
+          needsConfirm: true,
+          action: 'replace',
+          currentCharm: current,
+          nextCharm: { id: item.id, nameVi: item.nameVi, nameEn: item.nameEn, luckBonus: item.luckBonus, spins: item.spins }
+        };
+      }
+    }
+
+    if (!this.phaseB.economy.ownedCharms || typeof this.phaseB.economy.ownedCharms !== 'object') {
+      this.phaseB.economy.ownedCharms = { charm_basic: 0, charm_advanced: 0, charm_x2: 0 };
+    }
+    this.phaseB.economy.ownedCharms[charmId] = count - 1;
+
+    const nextActive = (current && current.id === charmId && mode === 'stack')
+      ? {
+          id: item.id,
+          name: item.nameVi,
+          nameVi: item.nameVi,
+          nameEn: item.nameEn,
+          luckBonus: item.luckBonus,
+          bonusPct: item.luckBonus,
+          remainingSpins: (Number(current.remainingSpins) || 0) + item.spins
+        }
+      : {
+          id: item.id,
+          name: item.nameVi,
+          nameVi: item.nameVi,
+          nameEn: item.nameEn,
+          luckBonus: item.luckBonus,
+          bonusPct: item.luckBonus,
+          remainingSpins: item.spins
+        };
+
+    this.phaseB.economy.activeCharm = nextActive;
+    this.phaseB.economy.luck_buff = { ...nextActive };
+    this._savePhaseB(true);
+    return {
+      success: true,
+      action: current ? (current.id === charmId ? 'stacked' : 'replaced') : 'activated',
+      activeCharm: { ...nextActive },
+      remainingOwned: this.phaseB.economy.ownedCharms[charmId]
+    };
   }
 
   getTotalLuckBonus() {
     const buff = this.getLuckBuff();
-    return this.getLuckSkillBonus() + (buff ? Number(buff.bonusPct) || 0 : 0);
+    return this.getLuckSkillBonus() + (buff ? Number(buff.luckBonus ?? buff.bonusPct) || 0 : 0);
   }
 
   activateLuckCharm(charmId) {
     const item = SHOP_ITEMS[charmId];
     if (!item || !item.luckBonus || !item.spins) return null;
-    this.phaseB.economy.luck_buff = {
+    const active = {
       id: item.id,
+      name: item.nameVi,
       nameVi: item.nameVi,
       nameEn: item.nameEn,
+      luckBonus: item.luckBonus,
       bonusPct: item.luckBonus,
       remainingSpins: item.spins
     };
+    this.phaseB.economy.activeCharm = active;
+    this.phaseB.economy.luck_buff = { ...active };
     this._savePhaseB(false);
     return this.getLuckBuff();
   }
 
   consumeLuckBuffSpins(count = 1) {
-    const b = this.phaseB.economy?.luck_buff;
+    const b = this.phaseB.economy?.activeCharm || this.phaseB.economy?.luck_buff;
     if (!b) return null;
     const dec = Math.max(1, Math.floor(Number(count) || 1));
-    b.remainingSpins = Math.max(0, (Number(b.remainingSpins) || 0) - dec);
-    if (b.remainingSpins <= 0) {
+    const nextSpins = Math.max(0, (Number(b.remainingSpins) || 0) - dec);
+    if (nextSpins <= 0) {
+      this.phaseB.economy.activeCharm = null;
       this.phaseB.economy.luck_buff = null;
+    } else {
+      const updated = { ...b, remainingSpins: nextSpins };
+      this.phaseB.economy.activeCharm = updated;
+      this.phaseB.economy.luck_buff = { ...updated };
     }
     this._savePhaseB(false);
     return this.getLuckBuff();
@@ -2175,10 +2336,13 @@ export class UserProfileModel {
     }
 
     this.deductGems(totalCost);
+    let storedInVault = false;
     if (itemId === 'ticket_x10') {
       this.phaseB.economy.tickets_x10 = this.getTicketsX10() + count;
     } else if (item.luckBonus && item.spins) {
-      this.activateLuckCharm(itemId);
+      // Store charm in Manual Charm Vault (do NOT auto-activate on purchase)
+      this.addOwnedCharm(itemId, count);
+      storedInVault = true;
     } else if (itemId === 'heart_potion') {
       this.phaseB.economy.heart_potions = this.getHeartPotions() + count;
     }
@@ -2186,7 +2350,7 @@ export class UserProfileModel {
     this.trackQuestEvent('shop_or_export', 1);
     this.checkAndUnlockBadges('shop_purchase', { itemId, qty: count });
     this._savePhaseB(false);
-    return { success: true, itemId, qty: count, cost: totalCost };
+    return { success: true, itemId, qty: count, cost: totalCost, storedInVault };
   }
 
   // --- 7-Day Check-In ---
@@ -2391,6 +2555,7 @@ export class UserProfileModel {
     if (eventType === 'shop_purchase') {
       st.shopPurchases = (Number(st.shopPurchases) || 0) + 1;
       unlock('first_shop');
+      if (st.shopPurchases >= 10) unlock('shop_10');
     } else if (eventType === 'export') {
       unlock('first_export');
     } else if (eventType === 'ticket_x10') {
@@ -2398,8 +2563,13 @@ export class UserProfileModel {
     } else if (eventType === 'clash') {
       st.clashes = (Number(st.clashes) || 0) + 1;
       unlock('first_clash');
+      if (st.clashes >= 5) unlock('clash_5');
     } else if (eventType === 'story_complete') {
+      st.storiesCompleted = (Number(st.storiesCompleted) || 0) + 1;
       unlock('first_story');
+      if (st.storiesCompleted >= 3) unlock('story_3');
+    } else if (eventType === 'gift_code') {
+      unlock('gift_code_first');
     } else if (eventType === 'bad_ending') {
       unlock('bad_ending_0_hearts');
     } else if (eventType === 'admin_unlocked') {
@@ -2436,15 +2606,24 @@ export class UserProfileModel {
 
     // Live-state checks (always evaluated)
     if (this.getTotalSpins() >= 1) unlock('first_spin');
+    if (this.getTotalSpins() >= 10) unlock('spin_10');
+    if (this.getTotalSpins() >= 50) unlock('spin_50');
+    if (this.getTotalSpins() >= 100) unlock('spin_100');
     if (this.getTotalExports() >= 1) unlock('first_export');
     if (st.shopPurchases >= 1) unlock('first_shop');
+    if (st.shopPurchases >= 10) unlock('shop_10');
     if (st.clashes >= 1) unlock('first_clash');
+    if (st.clashes >= 5) unlock('clash_5');
+    if ((Number(st.storiesCompleted) || 0) >= 3) unlock('story_3');
+    if (this.redeemedGiftCodes && this.redeemedGiftCodes.length >= 1) unlock('gift_code_first');
     if (this.getCheckInState().streakDay >= 3) unlock('checkin_3');
     if (this.getCheckInState().streakDay >= 7) unlock('checkin_7');
     if (this.getSkillLevel('luck') >= 5) unlock('max_luck_skill');
-    const totalSkillLv = ['luck', 'memory', 'economy', 'heart']
+    const totalSkillLv = ['luck', 'memory', 'economy', 'heart', 'bot_mastery']
       .reduce((sum, k) => sum + this.getSkillLevel(k), 0);
     if (totalSkillLv >= 3) unlock('skill_3');
+    if (totalSkillLv >= 10) unlock('skill_10');
+    if (this.getTotalOwnedCharms() >= 3) unlock('charm_stacker');
     if (this.isAdmin) unlock('unlock_admin_mode');
     if (this.inventoryModel && typeof this.inventoryModel.getItems === 'function') {
       const uniqueNames = new Set(
@@ -2452,7 +2631,10 @@ export class UserProfileModel {
           .map(it => it && it.card && String(it.card.name || '').toLowerCase().trim())
           .filter(Boolean)
       );
+      if (uniqueNames.size >= 5) unlock('own_5_cards');
       if (uniqueNames.size >= 15) unlock('own_15_cards');
+      if (uniqueNames.size >= 30) unlock('own_30_cards');
+      if (uniqueNames.size >= 50) unlock('own_50_cards');
     }
 
     if (newlyUnlocked.length > 0) {
@@ -2467,6 +2649,91 @@ export class UserProfileModel {
     }
 
     return newlyUnlocked;
+  }
+
+  // --- Gift Codes ---
+  getRedeemedGiftCodes() {
+    if (!Array.isArray(this.redeemedGiftCodes)) this.redeemedGiftCodes = [];
+    return [...this.redeemedGiftCodes];
+  }
+
+  hasRedeemedGiftCode(rawCode) {
+    const code = normalizeGiftCode(rawCode);
+    if (!code) return false;
+    return this.getRedeemedGiftCodes().includes(code);
+  }
+
+  redeemGiftCode(rawCode) {
+    const code = normalizeGiftCode(rawCode);
+    const isVi = this.lang === 'vi';
+    if (!code) {
+      return {
+        success: false,
+        error: 'empty',
+        message: isVi ? 'Vui lòng nhập mã Gift Code!' : 'Please enter a Gift Code!'
+      };
+    }
+
+    const entry = findGiftCode(code);
+    if (!entry) {
+      return {
+        success: false,
+        error: 'not_found',
+        message: isVi ? `Mã "${code}" không tồn tại.` : `Gift Code "${code}" does not exist.`
+      };
+    }
+    if (entry.enabled !== true) {
+      return {
+        success: false,
+        error: 'disabled',
+        message: isVi ? `Mã "${code}" hiện đang tạm khóa.` : `Gift Code "${code}" is currently disabled.`
+      };
+    }
+    if (isGiftCodeExpired(entry)) {
+      return {
+        success: false,
+        error: 'expired',
+        message: isVi ? `Mã "${code}" đã hết hạn.` : `Gift Code "${code}" has expired.`
+      };
+    }
+    if (this.hasRedeemedGiftCode(code)) {
+      return {
+        success: false,
+        error: 'already_redeemed',
+        message: isVi ? `Bạn đã sử dụng mã "${code}" trước đó rồi!` : `You have already redeemed "${code}"!`
+      };
+    }
+
+    const r = entry.rewards || {};
+    if (Number(r.gems) > 0) this.addGems(Number(r.gems));
+    if (Number(r.tickets_x10) > 0) this.addTicketsX10(Number(r.tickets_x10));
+    if (Number(r.heartPotions) > 0) this.addHeartPotions(Number(r.heartPotions));
+    if (Number(r.sp) > 0) this.addSP(Number(r.sp), false);
+    if (Array.isArray(r.charms)) {
+      r.charms.forEach(c => {
+        if (!c || !c.id) return;
+        const resolvedId = resolveGiftCharmId(c.id);
+        const count = Math.max(1, Math.floor(Number(c.count) || 1));
+        if (resolvedId) this.addOwnedCharm(resolvedId, count);
+      });
+    }
+
+    this.redeemedGiftCodes = [...new Set([...this.getRedeemedGiftCodes(), code])];
+    this._save(this.giftCodesKey, this.redeemedGiftCodes);
+    this.checkAndUnlockBadges('gift_code', { code });
+    this._savePhaseB(true);
+
+    const summary = formatGiftRewardsSummary(r, isVi);
+    return {
+      success: true,
+      code,
+      title: entry.title || code,
+      summary,
+      rewards: r,
+      message: isVi
+        ? `🎉 Nhận quà thành công (${entry.title || code}): ${summary}`
+        : `🎉 Redeemed (${entry.title || code}): ${summary}`
+    };
   }
 
   getStoryTone() {

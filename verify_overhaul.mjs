@@ -82,12 +82,12 @@ await test('Syntax check (node --check) on all api/ and js/ files', () => {
   console.log(`  Checked ${files.length} JS files.`);
 });
 
-// 2. Rarity & Fame Test
-await test('Rarity drop rate baseline (~5% Rare, ~0.8% Mythic) over 1,000 normal rolls', () => {
+// 2. Rarity & Fame Test (aligned with authoritative live weights: 58/28/12/2)
+await test('Rarity drop rate baseline (~12% Rare, ~2% Mythic) over 1,000 normal rolls', () => {
   const gm = new GachaModel();
   gm.resetPity();
-  assert.ok(DEFAULT_RARITY_WEIGHTS.rare >= 4 && DEFAULT_RARITY_WEIGHTS.rare <= 6, `rare weight=${DEFAULT_RARITY_WEIGHTS.rare}`);
-  assert.ok(DEFAULT_RARITY_WEIGHTS.myth <= 1.2, `myth weight=${DEFAULT_RARITY_WEIGHTS.myth}`);
+  assert.equal(DEFAULT_RARITY_WEIGHTS.rare, 12, `rare weight=${DEFAULT_RARITY_WEIGHTS.rare}`);
+  assert.equal(DEFAULT_RARITY_WEIGHTS.myth, 2, `myth weight=${DEFAULT_RARITY_WEIGHTS.myth}`);
   assert.equal(RARITY_WEIGHTS.rare, DEFAULT_RARITY_WEIGHTS.rare);
 
   const byTier = {
@@ -105,9 +105,9 @@ await test('Rarity drop rate baseline (~5% Rare, ~0.8% Mythic) over 1,000 normal
   const rarePct = (counts.rare / N) * 100;
   const mythPct = (counts.myth / N) * 100;
   console.log(`  1000 rolls -> myth: ${mythPct.toFixed(1)}%, rare: ${rarePct.toFixed(1)}%, mid: ${(counts.mid/N*100).toFixed(1)}%, common: ${(counts.common/N*100).toFixed(1)}%`);
-  assert.ok(rarePct >= 2.5 && rarePct <= 8.5, `Rare rate out of bounds: ${rarePct}%`);
+  assert.ok(rarePct >= 8.0 && rarePct <= 16.0, `Rare rate out of bounds: ${rarePct}%`);
   assert.ok(mythPct < rarePct, `Mythic (${mythPct}%) must be strictly lower than Rare (${rarePct}%)`);
-  assert.ok(mythPct <= 2.5, `Mythic rate too high: ${mythPct}%`);
+  assert.ok(mythPct >= 0.5 && mythPct <= 4.5, `Mythic rate out of bounds: ${mythPct}%`);
 });
 
 await test('10X Pull does not flood high-rarity cards', () => {
@@ -133,8 +133,9 @@ await test('10X Pull does not flood high-rarity cards', () => {
   const rareRate = (totalRare / (batches * 10)) * 100;
   const mythRate = (totalMyth / (batches * 10)) * 100;
   console.log(`  50x10X pulls -> rare: ${rareRate.toFixed(1)}%, myth: ${mythRate.toFixed(1)}%`);
-  assert.ok(rareRate >= 8 && rareRate <= 22, `Expected ~14-15% rare (1 pity + ~5% baseline), got ${rareRate}%`);
-  assert.ok(mythRate <= 4, `Mythic flooded in 10X: ${mythRate}%`);
+  // Authoritative 12% Rare baseline + 1 guaranteed Rare+ per 10X => expected ~20.8% Rare, ~2-3% Myth
+  assert.ok(rareRate >= 14 && rareRate <= 28, `Expected ~20.8% rare (1 pity + ~12% baseline), got ${rareRate}%`);
+  assert.ok(mythRate <= 6, `Mythic flooded in 10X: ${mythRate}%`);
 });
 
 await test('Fame score boosts iconic characters over obscure stubs', () => {

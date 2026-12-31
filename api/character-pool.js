@@ -9,6 +9,21 @@
 
 import { queryDiscoveredCharacters, upsertDiscoveredCharacters, seedFamousFiguresIfMissing } from './_db.js';
 
+// Module-level guard so the famous-figures seed runs at most once per cold
+// start and never blocks GET /api/character-pool.
+let _seedPromise = null;
+function triggerFamousSeedOnce() {
+  if (_seedPromise) return;
+  try {
+    _seedPromise = Promise.resolve(seedFamousFiguresIfMissing()).catch(err => {
+      console.warn('[/api/character-pool] seed skipped:', err && err.message ? err.message : err);
+    });
+  } catch (err) {
+    console.warn('[/api/character-pool] seed sync error:', err && err.message ? err.message : err);
+    _seedPromise = Promise.resolve();
+  }
+}
+
 // --- Vercel-safe helpers ------------------------------------------------
 // Vercel's serverless runtime sometimes delivers req.body as a raw JSON
 // string (or undefined). Parse it defensively so we never hand Neon an
@@ -163,7 +178,7 @@ export default async function handler(req, res) {
   // client still receives a 200 with fallback: true.
   try {
     if (req.method === 'GET') {
-      await seedFamousFiguresIfMissing();
+      triggerFamousSeedOnce();
       const q = req.query || {};
       const universe = q.universe || undefined;
       const country = q.country || undefined;

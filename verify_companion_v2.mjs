@@ -227,12 +227,12 @@ assert.equal(mock.out.body.settings_json.companion.name, 'Astra');
 console.log('7) Checking index.html UI declutter & v2 hooks...');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 [
-  'id="btnHubMenu"',
-  'id="hubMenuPopover"',
+  'id="spaNav"',
+  'id="tabBtnClash"',
   'class="filter-accordion"',
   'id="companionBot"',
   'id="botFabBtn"',
-  'id="clashDlg"',
+  'id="clashView"',
   'id="clashConfirmDlg"',
   'id="sBotEnabled"',
   'id="sBotIntervention"',

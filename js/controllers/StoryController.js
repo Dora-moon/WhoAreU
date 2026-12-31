@@ -58,9 +58,10 @@ export class StoryController {
     }
 
     // AI Error Failsafe Dialog buttons
-    const btnAiRetry = document.getElementById('btnAiRetry');
-    const btnAiSettings = document.getElementById('btnAiSettings');
-    const btnAiOffline = document.getElementById('btnAiOffline');
+    const byId = id => (typeof document !== 'undefined' ? document.getElementById(id) : null);
+    const btnAiRetry = byId('btnAiRetry');
+    const btnAiSettings = byId('btnAiSettings');
+    const btnAiOffline = byId('btnAiOffline');
     if (btnAiRetry) {
       btnAiRetry.onclick = () => {
         this.storyView.closeAiErrorDialog();
@@ -83,9 +84,9 @@ export class StoryController {
     }
 
     // Story Close Confirmation Dialog buttons
-    const btnStoryContinue = document.getElementById('btnStoryContinue');
-    const btnStoryHide = document.getElementById('btnStoryHide');
-    const btnStoryExit = document.getElementById('btnStoryExit');
+    const btnStoryContinue = byId('btnStoryContinue');
+    const btnStoryHide = byId('btnStoryHide');
+    const btnStoryExit = byId('btnStoryExit');
     if (btnStoryContinue) {
       btnStoryContinue.onclick = () => {
         this.storyView.closeConfirmDialog();
@@ -105,11 +106,11 @@ export class StoryController {
     }
 
     // Companion Bot manual Story Intervention buttons
-    const btnIntervene = document.getElementById('btnBotIntervene');
+    const btnIntervene = byId('btnBotIntervene');
     if (btnIntervene) {
       btnIntervene.onclick = () => this.triggerBotIntervention({ guaranteed: false });
     }
-    const btnInterveneGuar = document.getElementById('btnBotInterveneGuaranteed');
+    const btnInterveneGuar = byId('btnBotInterveneGuaranteed');
     if (btnInterveneGuar) {
       btnInterveneGuar.onclick = () => this.triggerBotIntervention({ guaranteed: true });
     }

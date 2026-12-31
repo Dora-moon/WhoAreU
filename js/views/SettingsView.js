@@ -104,7 +104,11 @@ export class SettingsView {
     this.bgmPlayerView = bgmPlayerView;
     this.companionBotModel = companionBotModel;
 
-    this.dialog = this.$('#settingsDlg') || this.$('#setDlg');
+    this.dialog = this.$('#settingsDlg') || this.$('#setDlg') || this.$('#settingsView');
+    this.isSpaView = Boolean(this.dialog && this.dialog.tagName !== 'DIALOG');
+    this.onNavigateTab = null;
+    this.onOpenProfile = null;
+    this.onResetBotPos = null;
     this.sProv = this.$('#sProv');
     this.sKey = this.$('#sKey');
     this.sKeyHelp = this.$('#sKeyHelp');
@@ -117,10 +121,15 @@ export class SettingsView {
     this.sBotEnabled = this.$('#sBotEnabled');
     this.sBotIntervention = this.$('#sBotIntervention');
     this.sBotDance = this.$('#sBotDance');
+    this.sBotRoaming = this.$('#sBotRoaming');
+    this.sBotProactive = this.$('#sBotProactive');
     this.sLowFx = this.$('#sLowFx');
     this.sSave = this.$('#sSave');
     this.sClear = this.$('#sClear');
     this.btnSettings = this.$('#btnSettings');
+    this.btnResetBotPos = this.$('#btnResetBotPos');
+    this.btnOpenProfile = this.$('#btnOpenProfileFromSettings');
+    this.settingsActiveUid = this.$('#settingsActiveUid');
 
     this.isKeyVisible = false;
   }
@@ -232,6 +241,40 @@ export class SettingsView {
         if (this.companionBotModel) this.companionBotModel.setDanceEnabled(Boolean(this.sBotDance.checked));
       };
     }
+    if (this.sBotRoaming) {
+      this.sBotRoaming.onchange = () => {
+        if (this.companionBotModel && typeof this.companionBotModel.setRoamingEnabled === 'function') {
+          this.companionBotModel.setRoamingEnabled(Boolean(this.sBotRoaming.checked));
+        }
+      };
+    }
+    if (this.sBotProactive) {
+      this.sBotProactive.onchange = () => {
+        if (this.companionBotModel && typeof this.companionBotModel.setProactiveEnabled === 'function') {
+          this.companionBotModel.setProactiveEnabled(Boolean(this.sBotProactive.checked));
+        }
+      };
+    }
+    if (this.btnResetBotPos) {
+      this.btnResetBotPos.onclick = () => {
+        if (typeof this.onResetBotPos === 'function') {
+          this.onResetBotPos();
+        }
+        if (this.cardView && typeof this.cardView.toast === 'function') {
+          this.cardView.toast(this.getLang() === 'vi' ? '↺ Đã đặt lại vị trí Lumi!' : '↺ Reset Lumi position!');
+        }
+      };
+    }
+    if (this.btnOpenProfile) {
+      this.btnOpenProfile.onclick = () => {
+        if (typeof this.onOpenProfile === 'function') {
+          this.onOpenProfile();
+        } else {
+          const dlg = document.getElementById('profileDlg');
+          if (dlg && !dlg.open) dlg.showModal();
+        }
+      };
+    }
     if (this.sLowFx) {
       this.sLowFx.onchange = () => {
         if (this.userProfileModel && typeof this.userProfileModel.setLowFx === 'function') {
@@ -321,6 +364,11 @@ export class SettingsView {
         if (this.sBotEnabled) this.sBotEnabled.checked = bst.enabled !== false;
         if (this.sBotIntervention) this.sBotIntervention.checked = bst.interventionEnabled !== false;
         if (this.sBotDance) this.sBotDance.checked = bst.danceEnabled !== false;
+        if (this.sBotRoaming) this.sBotRoaming.checked = bst.roamingEnabled !== false;
+        if (this.sBotProactive) this.sBotProactive.checked = bst.proactiveEnabled !== false;
+      }
+      if (this.settingsActiveUid && this.userProfileModel && typeof this.userProfileModel.getUserId === 'function') {
+        this.settingsActiveUid.textContent = `Active ID: ${this.userProfileModel.getUserId()}`;
       }
       if (this.sLowFx && this.userProfileModel && typeof this.userProfileModel.isLowFx === 'function') {
         this.sLowFx.checked = this.userProfileModel.isLowFx();
@@ -367,10 +415,17 @@ export class SettingsView {
     }
     this._syncAudioToggles();
 
-    this.dialog.showModal();
+    if (this.isSpaView) {
+      if (typeof this.onNavigateTab === 'function') this.onNavigateTab('settings');
+      return;
+    }
+    if (typeof this.dialog.showModal === 'function') {
+      this.dialog.showModal();
+    }
   }
 
   close() {
+    if (this.isSpaView) return;
     if (this.dialog && this.dialog.open) {
       this.dialog.close();
     }
@@ -458,7 +513,8 @@ export class SettingsView {
   }
 
   applyLanguage(lang) {
-    if (!this.dialog || !this.dialog.open) return;
+    if (!this.dialog) return;
+    if (!this.isSpaView && !this.dialog.open) return;
     const provider = this.sProv ? this.sProv.value : 'gemini';
     const selectedModel = this.sModel ? this.sModel.value : null;
 

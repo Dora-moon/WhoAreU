@@ -8,18 +8,33 @@ import { WIN_INDEX } from '../models/GachaModel.js';
 
 export class GachaController {
   _snapshotRecipeFilters(inp) {
-    const src = inp || (this.userProfileModel ? this.userProfileModel.getInputs() : {}) || {};
-    const fields = (this.userProfileModel && this.userProfileModel.fields) || {};
-    return {
-      universe: src.universe || fields.universe || 'historical',
-      country: src.country || fields.country || 'any',
-      gender: src.tgender || src.gender || fields.tGender || 'any',
-      ethnicity: src.ethnicity || fields.ethnicity || 'any',
-      religion: src.religion || fields.religion || 'any',
-      era: src.selectedMinYear ?? src.eraYear ?? src.era ?? fields.era ?? 1900,
-      skinTone: src.skinTone || fields.skinTone || 'any',
-      hobby: src.hobbies || src.hobby || fields.uHobby || ''
-    };
+    try {
+      const src = (inp && typeof inp === 'object')
+        ? inp
+        : (this.userProfileModel && typeof this.userProfileModel.getInputs === 'function' ? this.userProfileModel.getInputs() : {}) || {};
+      const fields = (this.userProfileModel && this.userProfileModel.fields) || {};
+      return {
+        universe: src.universe || fields.universe || 'historical',
+        country: src.country || fields.country || 'any',
+        gender: src.tgender || src.gender || fields.tGender || 'any',
+        ethnicity: src.ethnicity || fields.ethnicity || 'any',
+        religion: src.religion || fields.religion || 'any',
+        era: src.selectedMinYear ?? src.eraYear ?? src.era ?? fields.era ?? 1900,
+        skinTone: src.skinTone || fields.skinTone || 'any',
+        hobby: src.hobbies || src.hobby || fields.uHobby || ''
+      };
+    } catch (_) {
+      return {
+        universe: 'historical',
+        country: 'any',
+        gender: 'any',
+        ethnicity: 'any',
+        religion: 'any',
+        era: 1900,
+        skinTone: 'any',
+        hobby: ''
+      };
+    }
   }
 
   // Persist every card pulled in a multi-pull to the Museum of Curiosities.
@@ -148,7 +163,7 @@ export class GachaController {
   async handlePull() {
     if (this.isBusy) return;
 
-    const spinCost = 160;
+    const spinCost = 130;
     if (this.userProfileModel.getGems() < spinCost) {
       this.cardView.toast(this.userProfileModel.t('notEnoughGems', { cost: spinCost }));
       return;
@@ -275,7 +290,14 @@ export class GachaController {
         this.userProfileModel.recordPullStats(winner);
       }
       if (this.companionBotView && (winner.tier === 'rare' || winner.tier === 'myth')) {
-        this.companionBotView.triggerMood('celebrate', 1600);
+        if (typeof this.companionBotView.handleGameEvent === 'function') {
+          this.companionBotView.handleGameEvent(
+            winner.tier === 'myth' ? 'mythic_pull' : 'rare_pull',
+            { name: winner.name, tier: winner.tier }
+          );
+        } else {
+          this.companionBotView.triggerMood('celebrate', 1600);
+        }
       }
       this.renderInitialPity();
 
@@ -299,6 +321,8 @@ export class GachaController {
       this.currentCard = winner;
       winner.recipe_filters = this._snapshotRecipeFilters(inp);
       if (winner.recipe_note === undefined) winner.recipe_note = '';
+      // Persist every 1X pull (including img / img_url) to user_cards identically to 10X pulls
+      this._savePullsToInventory([winner], inp);
       await new Promise(r => setTimeout(r, 500));
 
       // Pre-calculate clean Wikipedia dossier
@@ -316,6 +340,7 @@ export class GachaController {
       console.error('[GachaController] Single pull failed:', err);
       this.cardView.toast(t('llmFail') || 'Pull failed');
     } finally {
+      this.rouletteView.setStatus(t('st_idle'), false);
       this.rouletteView.setPulling(false);
       this.isBusy = false;
     }
@@ -436,8 +461,17 @@ export class GachaController {
           }
         });
       }
-      if (this.companionBotView && bestCard && (bestCard.tier === 'rare' || bestCard.tier === 'myth')) {
-        this.companionBotView.triggerMood('celebrate', 1800);
+      if (this.companionBotView) {
+        if (typeof this.companionBotView.handleGameEvent === 'function') {
+          const evType = bestCard && bestCard.tier === 'myth'
+            ? 'mythic_pull'
+            : bestCard && bestCard.tier === 'rare'
+              ? 'rare_pull'
+              : 'multi_pull';
+          this.companionBotView.handleGameEvent(evType, { name: bestCard && bestCard.name, tier: bestCard && bestCard.tier });
+        } else if (bestCard && (bestCard.tier === 'rare' || bestCard.tier === 'myth')) {
+          this.companionBotView.triggerMood('celebrate', 1800);
+        }
       }
 
       // Wheel preview of the best card

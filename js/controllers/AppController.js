@@ -46,7 +46,6 @@ export class AppController {
     this.storyModel = new StoryModel();
     this.inventoryModel = new InventoryModel();
     this.inventoryModel.userProfileModel = this.userProfileModel;
-    this.cardView.inventoryModel = this.inventoryModel;
     this.userProfileModel.inventoryModel = this.inventoryModel;
     this.userProfileModel.gachaModel = this.gachaModel;
     this.userProfileModel.storyModel = this.storyModel;
@@ -92,6 +91,7 @@ export class AppController {
     this.rouletteView = new RouletteView();
     this.storyView = new StoryView();
     this.cardView = new CardView();
+    this.cardView.inventoryModel = this.inventoryModel;
     this.audioView = new AudioView();
     this.miniGameView = new MiniGameView();
     this.bgmPlayerView = new BgmPlayerView({
@@ -110,9 +110,13 @@ export class AppController {
       botModel: this.companionBotModel,
       userProfileModel: this.userProfileModel,
       cardView: this.cardView,
-      audioView: this.audioView
+      audioView: this.audioView,
+      inventoryModel: this.inventoryModel,
+      gachaController: null
     });
     this.userProfileModel.audioView = this.audioView;
+
+    this.activeTab = 'gacha';
 
     // Initialize Sub-Controllers
     this.storyController = new StoryController({
@@ -139,6 +143,9 @@ export class AppController {
     this.storyController.companionBotView = this.companionBotView;
     this.gachaController.inventoryModel = this.inventoryModel;
     this.gachaController.companionBotView = this.companionBotView;
+    if (this.companionBotView) {
+      this.companionBotView.gachaController = this.gachaController;
+    }
 
     this.phaseBView = new PhaseBView({
       userProfileModel: this.userProfileModel,
@@ -151,7 +158,27 @@ export class AppController {
       settingsView: this.settingsView,
       storyView: this.storyView
     });
-    this.gachaController.onOpenShop = () => this.phaseBView.openShop();
+    this.phaseBView.companionBotView = this.companionBotView;
+    this.phaseBView.onNavigateTab = tab => this.switchTab(tab);
+    this.phaseBView.onRenderInventory = () => {
+      this.cardView.renderInventoryGrid(
+        this.inventoryModel,
+        this.userProfileModel,
+        entry => this.openInventoryDetail(entry)
+      );
+    };
+    this.phaseBView.onRenderHistory = container => this.renderProfileGachaStats(container);
+    this.settingsView.onNavigateTab = tab => this.switchTab(tab);
+    this.settingsView.onOpenProfile = () => {
+      this.renderProfileGachaStats();
+      this.profileView.openProfileModal();
+    };
+    this.settingsView.onResetBotPos = () => {
+      if (this.companionBotView && typeof this.companionBotView.resetPosition === 'function') {
+        this.companionBotView.resetPosition();
+      }
+    };
+    this.gachaController.onOpenShop = () => this.switchTab('shop');
     this.gachaController.onPhaseBUiUpdate = () => this.phaseBView.refreshAllBadges();
     this.storyController.onPhaseBUiUpdate = () => this.phaseBView.refreshAllBadges();
   }
@@ -176,7 +203,9 @@ export class AppController {
       safeRun('bgmPlayerView', () => { if (this.bgmPlayerView) this.bgmPlayerView.init(); });
       safeRun('phaseBView', () => { if (this.phaseBView) this.phaseBView.init(); });
       safeRun('companionBotView', () => { if (this.companionBotView) this.companionBotView.init(); });
+      safeRun('initSpaNavigation', () => this.initSpaNavigation());
       safeRun('initHubMenuAndAccordions', () => this.initHubMenuAndAccordions());
+      safeRun('initGiftCodeModal', () => this.initGiftCodeModal());
       safeRun('lowFx', () => {
         if (typeof document !== 'undefined' && document.body && this.userProfileModel.isLowFx()) {
           document.body.classList.add('low-fx');
@@ -185,6 +214,7 @@ export class AppController {
 
       safeRun('applyTheme', () => this.applyTheme());
       safeRun('applyLanguage', () => this.applyLanguage());
+      safeRun('initialSpaTab', () => this.switchTab('gacha'));
 
       safeRun('badgesAndStatus', () => {
         this.cardView.updateGemsBadge(this.userProfileModel.getGems());
@@ -204,8 +234,9 @@ export class AppController {
         this.cardView.updateGemsBadge(gems);
       });
 
-      // Hook up gem counter button to claim daily bonus (+1600 gems)
-      // In Admin Mode: clicking sets gems to 999999999 and syncs to Neon.
+      // Hook up gem counter button:
+      // - Admin Mode: dev shortcut sets gems to 999,999,999 and syncs to Neon DB.
+      // - Regular user: NO free gems! Informational balance toast only.
       if (this.cardView.btnGems) {
         this.cardView.btnGems.onclick = () => {
           if (this.userProfileModel.isAdmin) {
@@ -213,10 +244,8 @@ export class AppController {
             this.cardView.toast('🛠️ ADMIN: Gems set to 999,999,999');
             this.audioView.chime();
           } else {
-            this.userProfileModel.addGems(1600);
-            this.cardView.toast(this.userProfileModel.t('bonusClaimed'));
-            this.audioView.chime();
-            this.cardView.confetti(60, ['#38bdf8', '#818cf8', '#ffffff']);
+            const formatted = this.userProfileModel.getGems().toLocaleString('en-US');
+            this.cardView.toast(this.userProfileModel.t('gemBalanceInfo', { gems: formatted }));
           }
         };
       }
@@ -401,6 +430,8 @@ export class AppController {
       if (popover) popover.hidden = true;
       if (btnHub) btnHub.setAttribute('aria-expanded', 'false');
     };
+    this._closeHubPopover = closeHub;
+
     if (btnHub && popover) {
       btnHub.onclick = e => {
         e.stopPropagation();
@@ -418,29 +449,63 @@ export class AppController {
       });
     }
 
-    const btnBadges = this.$('#btnHubBadges');
-    if (btnBadges) {
-      btnBadges.onclick = () => {
-        if (!this.phaseBView) return;
-        this.phaseBView._activeQuestTab = 'badges';
-        this.phaseBView.openQuests();
-      };
-    }
-
-    const btnMarket = this.$('#btnHubMarket');
-    if (btnMarket) {
-      btnMarket.onclick = () => {
-        if (this.phaseBView) this.phaseBView.switchMuseumTab('market');
-        if (this.cardView && this.cardView.invDlg && !this.cardView.invDlg.open) {
-          this.cardView.invDlg.showModal();
+    // External topbar Quests / 7-Day Check-In button (right AFTER Clash)
+    const btnTopQuests = this.$('#btnQuests');
+    if (btnTopQuests) {
+      btnTopQuests.onclick = () => {
+        closeHub();
+        if (this.phaseBView) {
+          this.phaseBView._activeQuestTab = 'checkin';
+          this.phaseBView.openQuests();
         }
       };
     }
 
-    const btnClash = this.$('#btnHubClash');
-    if (btnClash) {
-      btnClash.onclick = () => {
-        if (this.phaseBView) this.phaseBView.openClashArena();
+    // 5 crisp Hamburger Popover entries:
+    // 1. Inventory (Kho đồ) -> #archiveView (Cards / Items)
+    const btnInventory = this.$('#btnHubInventory');
+    if (btnInventory) {
+      btnInventory.onclick = () => {
+        closeHub();
+        this.switchTab('archive');
+        if (this.phaseBView) this.phaseBView.switchArchiveTab('cards');
+      };
+    }
+
+    // 2. Thành tựu (Achievements) -> #achievementsView (Codex / Badges)
+    const btnAchievements = this.$('#btnHubAchievements');
+    if (btnAchievements) {
+      btnAchievements.onclick = () => {
+        closeHub();
+        this.switchTab('achievements');
+        if (this.phaseBView) this.phaseBView.switchAchievementsTab('codex');
+      };
+    }
+
+    // 3. Skill Tree -> #skillTreeDlg
+    const btnSkillTree = this.$('#btnHubSkillTree');
+    if (btnSkillTree) {
+      btnSkillTree.onclick = () => {
+        closeHub();
+        if (this.phaseBView) this.phaseBView.openSkillTree();
+      };
+    }
+
+    // 4. Gift Code -> #giftCodeDlg
+    const btnGiftCode = this.$('#btnHubGiftCode');
+    if (btnGiftCode) {
+      btnGiftCode.onclick = () => {
+        closeHub();
+        this.openGiftCodeModal();
+      };
+    }
+
+    // 5. Lịch sử Gacha -> #historyView
+    const btnHistory = this.$('#btnHubHistory');
+    if (btnHistory) {
+      btnHistory.onclick = () => {
+        closeHub();
+        this.switchTab('history');
       };
     }
 
@@ -468,8 +533,126 @@ export class AppController {
     }
   }
 
-  renderProfileGachaStats() {
-    const box = this.$('#profileGachaStats');
+  initSpaNavigation() {
+    this.$$('[data-spa-tab]').forEach(btn => {
+      btn.onclick = () => {
+        this.switchTab(btn.dataset.spaTab);
+      };
+    });
+    const logo = this.$('#logo');
+    if (logo) {
+      logo.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          this.switchTab('gacha');
+        }
+      });
+    }
+  }
+
+  initGiftCodeModal() {
+    const form = this.$('#giftCodeForm');
+    const input = this.$('#giftCodeInput');
+    const feedback = this.$('#giftCodeFeedback');
+    if (!form || !input) return;
+
+    form.onsubmit = e => {
+      e.preventDefault();
+      const raw = input.value.trim();
+      const res = this.userProfileModel.redeemGiftCode(raw);
+
+      if (feedback) {
+        feedback.hidden = false;
+        feedback.textContent = res.message;
+        feedback.classList.toggle('is-success', Boolean(res.success));
+        feedback.classList.toggle('is-error', !res.success);
+      }
+
+      if (res.success) {
+        input.value = '';
+        this.audioView.chime();
+        this.cardView.confetti(90, ['#ffd700', '#38bdf8', '#4ade80', '#ffffff']);
+        this.cardView.toast(res.message);
+        this.cardView.updateGemsBadge(this.userProfileModel.getGems());
+        if (this.phaseBView) {
+          this.phaseBView.refreshAllBadges();
+          if (this.activeTab === 'archive') {
+            this.phaseBView.switchArchiveTab(this.phaseBView._activeArchiveTab || 'cards');
+          }
+        }
+      } else {
+        this.cardView.toast(`⚠️ ${res.message}`);
+      }
+    };
+  }
+
+  openGiftCodeModal() {
+    const dlg = this.$('#giftCodeDlg');
+    const feedback = this.$('#giftCodeFeedback');
+    const input = this.$('#giftCodeInput');
+    if (feedback) {
+      feedback.hidden = true;
+      feedback.textContent = '';
+      feedback.classList.remove('is-success', 'is-error');
+    }
+    if (input) input.value = '';
+    if (dlg && !dlg.open && typeof dlg.showModal === 'function') {
+      dlg.showModal();
+      setTimeout(() => { try { input && input.focus(); } catch (_) {} }, 40);
+    }
+  }
+
+  switchTab(tabName = 'gacha') {
+    const validTabs = ['gacha', 'archive', 'achievements', 'history', 'shop', 'clash'];
+    const target = validTabs.includes(tabName) ? tabName : 'gacha';
+    this.activeTab = target;
+
+    if (typeof this._closeHubPopover === 'function') this._closeHubPopover();
+
+    // Close any open non-persistent dialogs/backdrops so switching tabs is always clean
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('dialog[open]').forEach(d => {
+        try { d.close(); } catch (_) { d.removeAttribute('open'); }
+      });
+    }
+
+    // Core SPA rule: ONLY ONE <section class="app-view"> visible at a time
+    this.$$('.app-view').forEach(section => {
+      const match = section.dataset.tab === target;
+      section.hidden = !match;
+      section.classList.toggle('is-active', match);
+    });
+
+    // Update active topbar button styling (Home / Shop / Clash icons)
+    this.$$('[data-spa-tab]').forEach(btn => {
+      const match = btn.dataset.spaTab === target;
+      btn.classList.toggle('is-active', match);
+      btn.setAttribute('aria-pressed', match ? 'true' : 'false');
+    });
+
+    // Render view-specific dynamic state on activation
+    if (target === 'archive' && this.phaseBView) {
+      this.phaseBView.switchArchiveTab(this.phaseBView._activeArchiveTab || 'cards');
+    } else if (target === 'achievements' && this.phaseBView) {
+      this.phaseBView.switchAchievementsTab(this.phaseBView._activeAchTab || 'codex');
+    } else if (target === 'history') {
+      this.renderProfileGachaStats(this.$('#invHistory'));
+    } else if (target === 'shop' && this.phaseBView) {
+      this.phaseBView.mountSvgCharacters();
+      this.phaseBView.switchShopTab(this.phaseBView._activeShopTab || 'items');
+    } else if (target === 'clash' && this.phaseBView) {
+      this.phaseBView.mountSvgCharacters();
+      this.phaseBView.renderClashMode(this.$('#invClash'));
+    }
+
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('way:tab-changed', { detail: { tab: target } }));
+    }
+    return target;
+  }
+
+  renderProfileGachaStats(targetEl = null) {
+    const box = targetEl || this.$('#profileGachaStats');
     if (!box || !this.userProfileModel || typeof this.userProfileModel.getGachaStats !== 'function') return;
     const st = this.userProfileModel.getGachaStats();
     const isVi = this.userProfileModel.lang === 'vi';
@@ -577,9 +760,16 @@ export class AppController {
       });
     });
 
-    // Global Escape Key Listener to hide any active modal/drawer (with confirmation for active story)
+    // Global Escape Key Listener to hide popover or any active modal/drawer
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
+        const popover = document.getElementById('hubMenuPopover');
+        if (popover && !popover.hidden) {
+          if (typeof this._closeHubPopover === 'function') this._closeHubPopover();
+          else popover.hidden = true;
+          return;
+        }
+
         // Close any open native dialogs first (including confirm dialogs)
         const openDlgs = document.querySelectorAll('dialog[open]');
         if (openDlgs.length > 0) {
@@ -1166,9 +1356,18 @@ export class AppController {
       el.title = t(el.dataset.i18nTitle);
     });
 
-    this.$('#btnLang').textContent = L === 'en' ? 'EN' : 'VI';
+    this.$('#btnLang').textContent = L === 'en' ? '🌐 EN' : '🌐 VI';
     this.$('#btnPaper').textContent = t('paperBtn');
     this.$('#btnHolo').textContent = t('holoBtn');
+
+    // Translate Hamburger menu labels (5 crisp entries)
+    const hubLabels = L === 'vi'
+      ? { inventory: 'Inventory (Kho đồ)', achievements: 'Thành tựu', skillTree: 'Skill Tree', giftCode: 'Gift Code', history: 'Lịch sử Gacha' }
+      : { inventory: 'Inventory', achievements: 'Achievements', skillTree: 'Skill Tree', giftCode: 'Gift Code', history: 'Gacha History' };
+    this.$$('[data-hub-label]').forEach(el => {
+      const k = el.dataset.hubLabel;
+      if (hubLabels[k]) el.textContent = hubLabels[k];
+    });
 
     // Update selects & views
     this.profileView.renderSelects(this.userProfileModel, COUNTRIES);
@@ -1196,15 +1395,19 @@ export class AppController {
       this.storyController.reRenderStoryOnLanguageChange();
     }
 
-    if (this.cardView.invDlg.open) {
-      this.cardView.renderInventoryGrid(
-        this.inventoryModel,
-        this.userProfileModel,
-        entry => this.openInventoryDetail(entry)
-      );
+    if (this.activeTab === 'archive' && this.phaseBView) {
+      this.phaseBView.switchArchiveTab(this.phaseBView._activeArchiveTab || 'cards');
+    } else if (this.activeTab === 'achievements' && this.phaseBView) {
+      this.phaseBView.switchAchievementsTab(this.phaseBView._activeAchTab || 'codex');
+    } else if (this.activeTab === 'history') {
+      this.renderProfileGachaStats(this.$('#invHistory'));
+    } else if (this.activeTab === 'shop' && this.phaseBView) {
+      this.phaseBView.switchShopTab(this.phaseBView._activeShopTab || 'items');
+    } else if (this.activeTab === 'clash' && this.phaseBView) {
+      this.phaseBView.renderClashMode(this.$('#invClash'));
     }
 
-    if (this.cardView.expDlg.open && this.currentExport.entry) {
+    if (this.cardView.expDlg && this.cardView.expDlg.open && this.currentExport.entry) {
       this.cardView.renderExport(this.currentExport.entry, this.currentExport.kind, this.userProfileModel);
     }
 
@@ -1223,27 +1426,26 @@ export class AppController {
   }
 
   initMuseumModal() {
-    this.$('#btnInv').onclick = () => {
-      if (this.phaseBView) this.phaseBView.switchMuseumTab('collection');
-      this.cardView.renderInventoryGrid(
-        this.inventoryModel,
-        this.userProfileModel,
-        entry => this.openInventoryDetail(entry)
-      );
-      this.cardView.invDlg.showModal();
-    };
+    const btnInv = this.$('#btnInv');
+    if (btnInv) {
+      btnInv.onclick = () => {
+        this.switchTab('archive');
+      };
+    }
 
-    this.cardView.invClear.onclick = () => {
-      if (confirm(this.userProfileModel.t('confirmClear'))) {
-        this.inventoryModel.clear();
-        this.cardView.updateInventoryBadge(0);
-        this.cardView.renderInventoryGrid(
-          this.inventoryModel,
-          this.userProfileModel,
-          entry => this.openInventoryDetail(entry)
-        );
-      }
-    };
+    if (this.cardView.invClear) {
+      this.cardView.invClear.onclick = () => {
+        if (confirm(this.userProfileModel.t('confirmClear'))) {
+          this.inventoryModel.clear();
+          this.cardView.updateInventoryBadge(0);
+          this.cardView.renderInventoryGrid(
+            this.inventoryModel,
+            this.userProfileModel,
+            entry => this.openInventoryDetail(entry)
+          );
+        }
+      };
+    }
   }
 
   openInventoryDetail(entry) {
@@ -1326,19 +1528,26 @@ export class AppController {
   }
 
   initEasterEggs() {
-    // 7 taps on logo unlocks "You, from 2077"
-    this.$('#logo').onclick = () => {
-      this.logoTaps++;
-      clearTimeout(this.logoTapTimer);
-      this.logoTapTimer = setTimeout(() => {
-        this.logoTaps = 0;
-      }, 1600);
+    // Clicking WAY brand logo ALWAYS returns to Gacha view;
+    // 7 rapid taps on logo still unlocks secret "You, from 2077" card.
+    const logo = this.$('#logo');
+    if (logo) {
+      logo.onclick = () => {
+        if (this.activeTab !== 'gacha') {
+          this.switchTab('gacha');
+        }
+        this.logoTaps++;
+        clearTimeout(this.logoTapTimer);
+        this.logoTapTimer = setTimeout(() => {
+          this.logoTaps = 0;
+        }, 1600);
 
-      if (this.logoTaps >= 7) {
-        this.logoTaps = 0;
-        this.triggerSecret2077();
-      }
-    };
+        if (this.logoTaps >= 7) {
+          this.logoTaps = 0;
+          this.triggerSecret2077();
+        }
+      };
+    }
 
     // Konami code triggers Chaos mode
     document.addEventListener('keydown', e => {
