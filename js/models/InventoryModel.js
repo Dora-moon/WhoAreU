@@ -55,12 +55,76 @@ export class InventoryModel {
       entry.is_exported = false;
       entry.isExported = false;
     }
+    if (entry.recipe_note === undefined) {
+      entry.recipe_note = (entry.card && typeof entry.card.recipe_note === 'string') ? entry.card.recipe_note : '';
+    }
+    if (!entry.recipe_filters || typeof entry.recipe_filters !== 'object') {
+      entry.recipe_filters = (entry.card && entry.card.recipe_filters && typeof entry.card.recipe_filters === 'object')
+        ? { ...entry.card.recipe_filters }
+        : {};
+    }
     // Keep max 60 items
     this.items.unshift(entry);
     this.items = this.items.slice(0, 60);
     this._save();
     this.saveCardToRemote(entry).catch(() => {});
     return this.items;
+  }
+
+  async updateCardRecipeNote(cardId, recipeNote, recipeFilters, cardRef = null) {
+    const cleanNote = recipeNote != null ? String(recipeNote).slice(0, 2000) : '';
+    const hasFilters = recipeFilters && typeof recipeFilters === 'object' && !Array.isArray(recipeFilters);
+    const cleanFilters = hasFilters ? { ...recipeFilters } : undefined;
+
+    let item = null;
+    if (cardId) {
+      item = this.items.find(e => e && (e.card_id === cardId || e.id === cardId));
+    }
+    if (!item && cardRef && cardRef.name) {
+      const targetName = String(cardRef.name).toLowerCase().trim();
+      item = this.items.find(e => e && e.card && String(e.card.name || '').toLowerCase().trim() === targetName);
+    }
+
+    if (item) {
+      item.recipe_note = cleanNote;
+      if (cleanFilters) item.recipe_filters = cleanFilters;
+      if (item.card) {
+        item.card.recipe_note = cleanNote;
+        if (cleanFilters) item.card.recipe_filters = cleanFilters;
+      }
+      this._save();
+    }
+    if (cardRef) {
+      cardRef.recipe_note = cleanNote;
+      if (cleanFilters) cardRef.recipe_filters = cleanFilters;
+    }
+
+    const effectiveCardId = (item && (item.card_id || item.id)) || cardId;
+    if (typeof fetch === 'undefined' || !effectiveCardId) {
+      return { success: true, card_id: effectiveCardId, recipe_note: cleanNote, recipe_filters: cleanFilters || {}, localOnly: true };
+    }
+
+    const userId = this.getUserId();
+    if (!userId) {
+      return { success: true, card_id: effectiveCardId, recipe_note: cleanNote, recipe_filters: cleanFilters || {}, localOnly: true };
+    }
+
+    try {
+      const resp = await fetch('/api/update-card-note', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          cardId: String(effectiveCardId),
+          recipe_note: cleanNote,
+          recipe_filters: cleanFilters
+        })
+      });
+      if (!resp.ok) return { success: false, status: resp.status, localSaved: Boolean(item) };
+      return await resp.json();
+    } catch (err) {
+      return { success: false, error: err.message, localSaved: Boolean(item) };
+    }
   }
 
   hasItem(id) {
@@ -139,6 +203,8 @@ export class InventoryModel {
         ethnicity: (profile && (profile.ethnicityCustom || profile.ethnicity)) || card.countryId || 'any',
         religion: (profile && profile.religion) || 'any',
         img_url: card.img || entry.imgUrl || entry.img || null,
+        recipe_note: entry.recipe_note || card.recipe_note || '',
+        recipe_filters: entry.recipe_filters || card.recipe_filters || {},
         storyJson: {
           card: entry.card,
           st: entry.st,
@@ -186,12 +252,26 @@ export class InventoryModel {
       if (!cardId) return;
 
       const isExported = Boolean(row.is_exported || row.isExported);
+      const remoteNote = typeof row.recipe_note === 'string' ? row.recipe_note : '';
+      const remoteFilters = (row.recipe_filters && typeof row.recipe_filters === 'object' && !Array.isArray(row.recipe_filters))
+        ? row.recipe_filters
+        : {};
 
       if (existingById.has(cardId)) {
         const localItem = existingById.get(cardId);
         if (isExported && !localItem.is_exported) {
           localItem.is_exported = true;
           localItem.isExported = true;
+          updated = true;
+        }
+        if (remoteNote && localItem.recipe_note !== remoteNote) {
+          localItem.recipe_note = remoteNote;
+          if (localItem.card) localItem.card.recipe_note = remoteNote;
+          updated = true;
+        }
+        if (Object.keys(remoteFilters).length && (!localItem.recipe_filters || !Object.keys(localItem.recipe_filters).length)) {
+          localItem.recipe_filters = remoteFilters;
+          if (localItem.card) localItem.card.recipe_filters = remoteFilters;
           updated = true;
         }
       } else {
@@ -214,6 +294,10 @@ export class InventoryModel {
           score: 80,
           source: 'wiki'
         };
+        reconstructedCard.recipe_note = remoteNote;
+        reconstructedCard.recipe_filters = Object.keys(remoteFilters).length
+          ? remoteFilters
+          : (reconstructedCard.recipe_filters || {});
 
         const reconstructedStory = storyJson.st || storyJson || {
           en: {
@@ -235,6 +319,8 @@ export class InventoryModel {
           card_id: cardId,
           is_exported: isExported,
           isExported: isExported,
+          recipe_note: remoteNote,
+          recipe_filters: reconstructedCard.recipe_filters,
           card: reconstructedCard,
           st: reconstructedStory,
           absurd: storyJson.absurd != null ? storyJson.absurd : 50,

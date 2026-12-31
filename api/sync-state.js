@@ -30,7 +30,14 @@ export default async function handler(req, res) {
       const isNewUser = !exists;
 
       // 2. Get user_cards inventory (empty array for newly created accounts)
-      const cards = exists ? await getUserCards(userId) : [];
+      const rawCards = exists ? await getUserCards(userId) : [];
+      const cards = rawCards.map(c => ({
+        ...c,
+        recipe_note: typeof c.recipe_note === 'string' ? c.recipe_note : '',
+        recipe_filters: (c.recipe_filters && typeof c.recipe_filters === 'object' && !Array.isArray(c.recipe_filters))
+          ? c.recipe_filters
+          : {}
+      }));
       const savedSettings = resources.settings_json && typeof resources.settings_json === 'object'
         ? resources.settings_json
         : {};

@@ -38,6 +38,21 @@ export default async function handler(req, res) {
     const ethnicity = body.ethnicity ? String(body.ethnicity).slice(0, 95) : null;
     const religion = body.religion ? String(body.religion).slice(0, 95) : null;
     const img = body.imgUrl || body.img_url || (body.card && body.card.img) || null;
+    const recipeNote = body.recipe_note !== undefined
+      ? String(body.recipe_note ?? '').slice(0, 2000)
+      : (body.recipeNote !== undefined ? String(body.recipeNote ?? '').slice(0, 2000) : '');
+    const rawRecipeFilters = body.recipe_filters !== undefined
+      ? body.recipe_filters
+      : (body.recipeFilters !== undefined ? body.recipeFilters : (body.card && body.card.recipe_filters));
+    let recipeFilters = {};
+    if (rawRecipeFilters && typeof rawRecipeFilters === 'object' && !Array.isArray(rawRecipeFilters)) {
+      recipeFilters = rawRecipeFilters;
+    } else if (typeof rawRecipeFilters === 'string') {
+      try {
+        const parsed = JSON.parse(rawRecipeFilters);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) recipeFilters = parsed;
+      } catch (_) {}
+    }
 
     // Build storyJson and ensure the image URL is embedded so cards reloaded
     // from user_cards always keep their portrait.
@@ -64,13 +79,17 @@ export default async function handler(req, res) {
       ethnicity: ethnicity,
       religion: religion,
       img_url: img,
+      recipe_note: recipeNote,
+      recipe_filters: recipeFilters,
       story_json: storyJsonStr
     });
 
     return res.status(200).json({
       success: true,
       cardId: newCardId,
-      card_id: newCardId
+      card_id: newCardId,
+      recipe_note: recipeNote,
+      recipe_filters: recipeFilters
     });
   } catch (err) {
     console.error('[/api/save-card] Error:', err);

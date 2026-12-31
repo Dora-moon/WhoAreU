@@ -4,12 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { GachaModel, DEFAULT_RARITY_WEIGHTS, RARITY_WEIGHTS, PITY_MAX } from './js/models/GachaModel.js';
-import { computeFameScore, combineMatchAndFame, evaluateCandidateMatch } from './js/models/ScoringEngine.js';
+import { computeFameScore, combineMatchAndFame, evaluateCandidateMatch, filterAndRankCandidates } from './js/models/ScoringEngine.js';
 import { StoryModel, getRarityStoryConfig, ALL_MINI_GAME_IDS } from './js/models/StoryModel.js';
 import { UserProfileModel } from './js/models/UserProfileModel.js';
+import { WikipediaModel } from './js/models/WikipediaModel.js';
 import { GAME_CLASSES, GAME_META, normalizeAngle } from './js/views/MiniGameView.js';
 import syncStateHandler from './api/sync-state.js';
-import { fallbackStore } from './api/_db.js';
+import saveCardHandler from './api/save-card.js';
+import updateCardNoteHandler from './api/update-card-note.js';
+import { fallbackStore, upsertDiscoveredCharacters, seedFamousFiguresIfMissing, FAMOUS_HISTORICAL_FIGURES } from './api/_db.js';
 import { CardView } from './js/views/CardView.js';
 
 let passed = 0;
@@ -444,6 +447,157 @@ await test('CardView does NOT autoplay customAudio unless autoPlayAudio: true', 
     globalThis.document = prevDoc;
     globalThis.Audio = prevAudio;
   }
+});
+
+// 6. ScoringEngine cross-country backfill & Adolf Hitler exact match test
+await test('ScoringEngine: Austria 1889 filter vs Vietnamese backfill & Adolf Hitler', () => {
+  const filters = { universe: 'historical', gender: 'male', country: 'austria', era: 1889 };
+
+  const vnCandidate = {
+    char_key: 'vn_test_cand',
+    name: 'Nguyễn Văn A',
+    universe: 'historical',
+    country: 'vietnam',
+    gender: 'male',
+    era_year: 1920,
+    text: 'vietnamese historical figure'
+  };
+  const hitlerCandidate = {
+    char_key: 'adolf_hitler',
+    name: 'Adolf Hitler',
+    universe: 'historical',
+    country: 'austria',
+    gender: 'male',
+    era_year: 1889,
+    text: 'austrian-born german politician'
+  };
+
+  // Direct evaluation
+  const hitlerEval = evaluateCandidateMatch(hitlerCandidate, filters);
+  assert.equal(hitlerEval.pass, true, 'Adolf Hitler must pass Austria 1889 male filter');
+  assert.ok(hitlerEval.score >= 85, `Expected Adolf Hitler score >= 85, got ${hitlerEval.score}`);
+
+  const vnEval = evaluateCandidateMatch(vnCandidate, filters);
+  assert.equal(vnEval.pass, false, 'Vietnamese candidate must not pass Austria strict filter');
+  assert.ok(vnEval.score <= 40, `Expected Vietnamese candidate score <= 40, got ${vnEval.score}`);
+
+  // Backfill behavior when fewer than minSurvivors pass
+  const ranked = filterAndRankCandidates([vnCandidate, hitlerCandidate], filters, 5);
+  const backfilledVn = ranked.find(c => c.char_key === 'vn_test_cand');
+  assert.ok(backfilledVn, 'Vietnamese candidate should appear in backfill');
+  assert.ok(backfilledVn.score <= 40, `Backfilled VN score must be <= 40, got ${backfilledVn.score}`);
+  assert.equal(backfilledVn.isCrossCountryBackfill, true, 'Backfilled VN must set isCrossCountryBackfill === true');
+  assert.equal(backfilledVn.matchLabel, 'Khác quốc gia (gợi ý mở rộng)');
+});
+
+// 7. discovered_characters upsert preservation & iconic figures validateEntity
+await test('discovered_characters: preserve img_url on duplicate upsert & iconic figures pass validateEntity', async () => {
+  fallbackStore.discoveredCharacters.clear();
+  const seedRes = await seedFamousFiguresIfMissing({ force: true });
+  assert.equal(seedRes.success, true);
+  assert.ok(fallbackStore.discoveredCharacters.size >= FAMOUS_HISTORICAL_FIGURES.length);
+
+  // Duplicate upsert with null img_url MUST NOT overwrite existing non-null img_url
+  const existing = fallbackStore.discoveredCharacters.get('leonardo_da_vinci');
+  assert.ok(existing && existing.img_url, 'Expected seeded Leonardo da Vinci with img_url');
+  const originalImg = existing.img_url;
+  await upsertDiscoveredCharacters([{
+    char_key: 'leonardo_da_vinci',
+    name: 'Leonardo da Vinci',
+    country: 'any',
+    img_url: null
+  }]);
+  const after = fallbackStore.discoveredCharacters.get('leonardo_da_vinci');
+  assert.equal(after.img_url, originalImg, 'Duplicate upsert with null img_url must preserve existing img_url');
+  assert.equal(after.country, 'italy', 'Duplicate upsert with country=any must preserve existing country');
+
+  // Every iconic figure must pass WikipediaModel.validateEntity
+  const wm = new WikipediaModel();
+  for (const fig of FAMOUS_HISTORICAL_FIGURES) {
+    const ok = wm.validateEntity({
+      title: fig.name,
+      extract: fig.bio_en,
+      description: fig.target_role
+    }, 'en', false);
+    assert.equal(ok, true, `Iconic figure rejected by validateEntity: ${fig.name}`);
+  }
+});
+
+// 8. Recipe Notes E2E (fallbackStore) with strict user_id isolation
+await test('Recipe Notes E2E: save-card -> update-card-note -> sync-state (isolated per user)', async () => {
+  fallbackStore.resources.clear();
+  fallbackStore.cards.clear();
+
+  const filters = {
+    universe: 'historical',
+    country: 'austria',
+    gender: 'male',
+    ethnicity: 'german',
+    religion: 'any',
+    era: 1889,
+    skinTone: 'any',
+    hobby: 'art'
+  };
+
+  // Save card for user A
+  const saveRes = makeMockRes();
+  await saveCardHandler({
+    method: 'POST',
+    body: {
+      userId: 'note_user_a',
+      targetName: 'Adolf Hitler',
+      rarity: 'rare',
+      recipe_note: 'Initial note',
+      recipe_filters: filters
+    }
+  }, saveRes);
+  assert.equal(saveRes.statusCode, 200);
+  const cardId = saveRes.body.card_id;
+  assert.ok(cardId, 'Expected card_id from save-card');
+
+  // Cross-user update MUST be rejected (404)
+  const crossRes = makeMockRes();
+  await updateCardNoteHandler({
+    method: 'POST',
+    body: {
+      userId: 'note_user_b',
+      cardId,
+      recipe_note: 'Hacked note'
+    }
+  }, crossRes);
+  assert.equal(crossRes.statusCode, 404, 'Other user must not update someone else card note');
+
+  // Edit note for owner user A
+  const updRes = makeMockRes();
+  await updateCardNoteHandler({
+    method: 'POST',
+    body: {
+      userId: 'note_user_a',
+      cardId,
+      recipe_note: 'Edited tip: Austria + 1889 + male',
+      recipe_filters: filters
+    }
+  }, updRes);
+  assert.equal(updRes.statusCode, 200);
+  assert.equal(updRes.body.success, true);
+  assert.equal(updRes.body.card_id, cardId);
+  assert.equal(updRes.body.recipe_note, 'Edited tip: Austria + 1889 + male');
+  assert.deepEqual(updRes.body.recipe_filters, filters);
+
+  // Verify persistence via GET /api/sync-state for user A
+  const getARes = makeMockRes();
+  await syncStateHandler({ method: 'GET', query: { userId: 'note_user_a' } }, getARes);
+  assert.equal(getARes.statusCode, 200);
+  assert.equal(getARes.body.cards.length, 1);
+  assert.equal(getARes.body.cards[0].recipe_note, 'Edited tip: Austria + 1889 + male');
+  assert.deepEqual(getARes.body.cards[0].recipe_filters, filters);
+  assert.equal(getARes.body.inventory[0].recipe_note, 'Edited tip: Austria + 1889 + male');
+
+  // Verify NO leak to user B
+  const getBRes = makeMockRes();
+  await syncStateHandler({ method: 'GET', query: { userId: 'note_user_b' } }, getBRes);
+  assert.equal(getBRes.statusCode, 200);
+  assert.equal(getBRes.body.cards.length, 0, 'User A card & note must not leak to User B');
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);

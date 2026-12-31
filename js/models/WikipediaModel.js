@@ -1628,7 +1628,28 @@ export class WikipediaModel {
       /\bmathematician\b/i,
       /\binventor\b/i,
       /\bathlete\b/i,
-      /\bfootballer\b/i
+      /\bfootballer\b/i,
+      /\bneurologist\b/i,
+      /\bpsychiatrist\b/i,
+      /\bpsychologist\b/i,
+      /\bfounder\b/i,
+      /\bcosmonaut\b/i,
+      /\bastronaut\b/i,
+      /\bpilot\b/i,
+      /\bengineer\b/i,
+      /\brevolutionary\b/i,
+      /\bscholar\b/i,
+      /\bpoet\b/i,
+      /\bstrategist\b/i,
+      /\bpolymath\b/i,
+      /\bruler\b/i,
+      /\bpharaoh\b/i,
+      /\bdictator\b/i,
+      /\bkhan\b/i,
+      /nhà tâm thần/i,
+      /phi hành gia/i,
+      /nhà cách mạng/i,
+      /danh tướng/i
     ];
 
     if (isFictional) {

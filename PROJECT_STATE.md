@@ -865,3 +865,35 @@ At the end of every task, update `PROJECT_STATE.md` with the modified file paths
 - ESM import check on `AppController.js`: `IMPORT OK`.
 - Full `bootstrap()` smoke test: `BOOTSTRAP OK!`, zero `[Init Error]`, and `#btnSettings`, `#btnHubMenu`, `#btnProfile`, `#botFabBtn`, `#bgmPill`, `#pullBtn`, `#pull10xBtn` all have `onclick=function` and pass `click OK`.
 - `node verify_companion_v2.mjs`: **✅ ALL WAY v2.0 CHECKS PASSED!**
+
+
+---
+
+## Recipe Notes (`user_cards.recipe_note`), Iconic Figures Seed & ScoringEngine Backfill Fix (2026-12-31)
+
+**Database & API:**
+- **`api/_db.js`**
+  - Added `recipe_note TEXT DEFAULT ''` and `recipe_filters JSONB DEFAULT '{}'::jsonb` to `CREATE TABLE IF NOT EXISTS user_cards` and safe `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` migrations in `ensureTables()`.
+  - Updated `getUserCards()` and `insertUserCard()` (SQL + `fallbackStore`) to read/write normalized `recipe_note` and `recipe_filters`.
+  - Added `updateUserCardRecipeNote(userId, cardId, recipeNote, recipeFilters)` scoped to `card_id` + `user_id` (SQL + `fallbackStore`).
+  - Exported `FAMOUS_HISTORICAL_FIGURES` (12 iconic figures including Adolf Hitler, Leonardo da Vinci, Julius Caesar, Genghis Khan, Cleopatra, Nikola Tesla, Sigmund Freud, Yuri Gagarin, Trần Hưng Đạo, Võ Nguyên Giáp, Hồ Chí Minh, Nguyễn Trãi) and idempotent `seedFamousFiguresIfMissing()`.
+- **`api/save-card.js`** — Accepts optional `recipe_note`/`recipeNote` and `recipe_filters`/`recipeFilters` and passes them to `insertUserCard`.
+- **`api/sync-state.js`** — Returns normalized `recipe_note` and `recipe_filters` on every card in `cards` / `inventory`.
+- **`api/update-card-note.js`** (NEW) — `POST /api/update-card-note` updates `recipe_note` and optional `recipe_filters` strictly for the owning `user_id` (`404` on mismatch).
+- **`api/character-pool.js`** — Triggers `seedFamousFiguresIfMissing()` once on `GET`.
+
+**Models / Views / Controllers:**
+- **`js/models/ScoringEngine.js`** — Normalized country/gender/era_year matching (including `AT`/`austria`, `VN`/`vietnam`, etc.); `filterAndRankCandidates` caps cross-country backfill scores at `<= 40` and flags `isCrossCountryBackfill: true` with `matchLabel: 'Khác quốc gia (gợi ý mở rộng)'`.
+- **`js/models/WikipediaModel.js`** — Expanded `PERSON_INDICATORS` in `validateEntity` (`neurologist`, `psychiatrist`, `psychologist`, `founder`, `cosmonaut`, `astronaut`, `pilot`, `engineer`, `revolutionary`, `scholar`, `poet`, `strategist`, `polymath`, `ruler`, `pharaoh`, `dictator`, `khan`, etc.) so iconic historical figures (e.g., Sigmund Freud) are never rejected.
+- **`js/models/InventoryModel.js`** — Stores/syncs `recipe_note` and `recipe_filters` in `localStorage` and remote calls; added `updateCardRecipeNote()`.
+- **`js/controllers/GachaController.js`** — Snapshots active spin filters (`{ universe, country, gender, ethnicity, religion, era, skinTone, hobby }`) into `card.recipe_filters` on both 1X and 10X pulls.
+- **`js/views/CardView.js`** — Added collapsible **"📝 Ghi chú công thức"** section (auto-filled filter summary, editable `<textarea>`, **"💾 Lưu ghi chú"** button) on both Result Card and Inventory/Museum Detail View; guarded `rcard.style.setProperty` in `_stopBeatPulse()`.
+- **`js/controllers/AppController.js`** — Wired `this.cardView.inventoryModel = this.inventoryModel`.
+
+**Verification (`node verify_overhaul.mjs`):**
+- `10 passed, 1 failed` (33/33 JS files pass `node --check`):
+  - `[PASS]` `ScoringEngine`: Austria 1889 filter vs Vietnamese backfill (`<= 40`, `isCrossCountryBackfill: true`, `'Khác quốc gia (gợi ý mở rộng)'`) & Adolf Hitler (`pass: true`, `score >= 85`).
+  - `[PASS]` `discovered_characters`: Duplicate upsert preserves `img_url` & `country`; all 12 iconic figures pass `validateEntity`.
+  - `[PASS]` Recipe Notes E2E (`fallbackStore`): `save-card` → cross-user `update-card-note` rejected (`404`) → owner update (`200`) → `sync-state` persists under owner with zero leak to other users.
+  - `[PASS]` `CardView` autoplay guard & `_stopBeatPulse`.
+  - Pre-existing `[FAIL]`: `Rarity drop rate baseline` asserts `DEFAULT_RARITY_WEIGHTS.rare` in `[4, 6]`, whereas `GachaModel.js` currently has `rare: 12` (left unchanged as out-of-scope balance config).

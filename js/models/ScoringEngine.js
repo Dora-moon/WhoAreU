@@ -82,22 +82,31 @@ export function combineMatchAndFame(matchScore, fameScore) {
 export function evaluateCandidateMatch(candidate, userInputs) {
   // ---------- STAGE 1: HARD CONSTRAINTS ----------
   // Immediately reject if metadata explicitly contradicts active filters (not 'any')
+  const candCountryRaw = candidate.countryId || candidate.country || '';
+  const candCountryNorm = String(candCountryRaw).trim().toLowerCase();
+  const filterCountryRaw = userInputs.country || '';
+  const filterCountryNorm = String(filterCountryRaw).trim().toLowerCase();
+  const candBirth = candidate.birth != null
+    ? candidate.birth
+    : (candidate.era_year != null ? candidate.era_year : (candidate.eraYear != null ? candidate.eraYear : null));
+  const candidateForEra = candBirth !== candidate.birth ? { ...candidate, birth: candBirth } : candidate;
 
   // Country constraint
-  if (userInputs.country && userInputs.country !== 'any') {
-    if (candidate.countryId && candidate.countryId !== userInputs.country) {
+  if (filterCountryNorm && filterCountryNorm !== 'any') {
+    if (candCountryNorm && candCountryNorm !== 'any' && !countriesMatch(candCountryNorm, filterCountryNorm)) {
       // Check if text contains the target country as alternative match
-      const cItem = candidate.text?.toLowerCase() || '';
-      const countryKeywords = getCountryKeywords(userInputs.country);
+      const cItem = String(candidate.text || candidate.bio_en || candidate.bio_vi || candidate.summary || '').toLowerCase();
+      const countryKeywords = getCountryKeywords(filterCountryRaw);
       if (!countryKeywords.some(kw => cItem.includes(kw.toLowerCase()))) {
-        return { pass: false, score: 0, reason: 'country mismatch' };
+        return { pass: false, score: 0, reason: 'country mismatch', isCountryMismatch: true };
       }
     }
   }
 
   // Gender constraint
-  if (userInputs.tgender && userInputs.tgender !== 'any') {
-    if (candidate.gender && candidate.gender !== userInputs.tgender) {
+  const filterGender = userInputs.tgender || userInputs.gender || 'any';
+  if (filterGender && filterGender !== 'any') {
+    if (candidate.gender && String(candidate.gender).toLowerCase() !== String(filterGender).toLowerCase()) {
       return { pass: false, score: 0, reason: 'gender mismatch' };
     }
   }
@@ -125,8 +134,8 @@ export function evaluateCandidateMatch(candidate, userInputs) {
 
   // Era constraint (1900-2026)
   const minYear = Number(userInputs.selectedMinYear || userInputs.eraYear || userInputs.year || userInputs.era || 1900);
-  if (minYear > 500 && candidate.birth != null) {
-    if (!isFigureInTimeframe(candidate, minYear, 2026)) {
+  if (minYear > 500 && candBirth != null) {
+    if (!isFigureInTimeframe(candidateForEra, minYear, 2026)) {
       return { pass: false, score: 0, reason: 'era mismatch' };
     }
   }
@@ -146,18 +155,18 @@ export function evaluateCandidateMatch(candidate, userInputs) {
   let totalWeighted = 0;
 
   // Country match
-  if (userInputs.country === 'any' || candidate.universe === 'fictional') {
+  if (!filterCountryNorm || filterCountryNorm === 'any' || candidate.universe === 'fictional') {
     scores.country = 0.85;
-  } else if (candidate.countryId === userInputs.country) {
+  } else if (candCountryNorm && countriesMatch(candCountryNorm, filterCountryNorm)) {
     scores.country = 1.0;
   } else {
-    const cItem = candidate.text?.toLowerCase() || '';
-    const countryKeywords = getCountryKeywords(userInputs.country);
+    const cItem = String(candidate.text || candidate.bio_en || candidate.bio_vi || candidate.summary || '').toLowerCase();
+    const countryKeywords = getCountryKeywords(filterCountryRaw);
     scores.country = countryKeywords.some(kw => cItem.includes(kw.toLowerCase())) ? 0.9 : 0.15;
   }
 
   // Ethnicity match
-  if (userInputs.ethnicity === 'any' || candidate.universe === 'fictional') {
+  if (!userInputs.ethnicity || userInputs.ethnicity === 'any' || candidate.universe === 'fictional') {
     scores.ethnicity = 0.85;
   } else if (userInputs.ethnicity === 'custom' && userInputs.ethnicityCustom) {
     scores.ethnicity = (candidate.text || '').toLowerCase().includes(userInputs.ethnicityCustom.toLowerCase()) ? 1.0 : 0.2;
@@ -169,10 +178,10 @@ export function evaluateCandidateMatch(candidate, userInputs) {
   }
 
   // Gender match
-  if (userInputs.tgender === 'any' || !userInputs.tgender) {
+  if (!filterGender || filterGender === 'any') {
     scores.gender = 0.7;
   } else if (candidate.gender) {
-    scores.gender = candidate.gender === userInputs.tgender ? 1.0 : 0.05;
+    scores.gender = String(candidate.gender).toLowerCase() === String(filterGender).toLowerCase() ? 1.0 : 0.05;
   } else {
     scores.gender = 0.4;
   }
@@ -180,21 +189,21 @@ export function evaluateCandidateMatch(candidate, userInputs) {
   // Era match
   if (candidate.universe === 'fictional' || minYear <= 500) {
     scores.era = 1.0;
-  } else if (candidate.birth != null && candidate.birth >= minYear && candidate.birth <= 2026) {
+  } else if (candBirth != null && candBirth >= minYear && candBirth <= 2026) {
     scores.era = 1.0;
-  } else if (candidate.death != null && candidate.death >= minYear && (candidate.birth == null || candidate.birth <= 2026)) {
+  } else if (candidate.death != null && candidate.death >= minYear && (candBirth == null || candBirth <= 2026)) {
     scores.era = 0.95;
-  } else if (isFigureInTimeframe(candidate, minYear, 2026)) {
+  } else if (isFigureInTimeframe(candidateForEra, minYear, 2026)) {
     scores.era = 0.9;
-  } else if (candidate.birth != null) {
-    const dist = candidate.birth < minYear ? minYear - candidate.birth : candidate.birth - 2026;
+  } else if (candBirth != null) {
+    const dist = candBirth < minYear ? minYear - candBirth : candBirth - 2026;
     scores.era = Math.min(1, Math.max(0.05, 1 - dist / 60));
   } else {
     scores.era = 0.4;
   }
 
   // Religion match
-  if (userInputs.religion === 'any' || candidate.universe === 'fictional') {
+  if (!userInputs.religion || userInputs.religion === 'any' || candidate.universe === 'fictional') {
     scores.religion = 0.85;
   } else if (candidate.religion === userInputs.religion) {
     scores.religion = 1.0;
@@ -297,7 +306,8 @@ export function evaluateCandidateMatch(candidate, userInputs) {
 function getCountryKeywords(countryId) {
   const countryMap = {
     'VN': ['vietnam', 'vietnamese', 'việt nam'],
-    'US': ['american', 'united states', 'usa', 'hòa kỳ'],
+    'AT': ['austria', 'austrian', 'áo'],
+    'US': ['american', 'united states', 'usa', 'hoa kỳ', 'hòa kỳ'],
     'CN': ['chinese', 'china', 'trung quốc'],
     'JP': ['japanese', 'japan', 'nhật bản'],
     'KR': ['korean', 'korea', 'south korea', 'hàn quốc'],
@@ -308,15 +318,33 @@ function getCountryKeywords(countryId) {
     'IN': ['indian', 'india', 'ấn độ'],
     'IT': ['italian', 'italy', 'ý'],
     'ES': ['spanish', 'spain', 'tây ban nha'],
-    'BR': ['brazilian', 'brazil', 'brazil', 'brazil'],
-    'MX': ['mexican', 'mexico', 'mexico'],
-    'AR': ['argentine', 'argentina', 'argentina'],
-    'CA': ['canadian', 'canada', 'canada'],
-    'AU': ['australian', 'australia', 'ú'],
-    'VN': ['vietnamese', 'vietnam', 'việt nam'],
-    // Add more as needed - this is a subset for common cases
+    'EG': ['egypt', 'egyptian', 'ai cập'],
+    'MN': ['mongolia', 'mongolian', 'mông cổ'],
+    'RS': ['serbia', 'serbian', 'serbia'],
+    'BR': ['brazilian', 'brazil'],
+    'MX': ['mexican', 'mexico'],
+    'AR': ['argentine', 'argentina'],
+    'CA': ['canadian', 'canada'],
+    'AU': ['australian', 'australia', 'úc']
   };
-  return countryMap[countryId] || [countryId.toLowerCase()];
+  const key = String(countryId || '').trim();
+  const upper = key.toUpperCase();
+  if (countryMap[upper]) return countryMap[upper];
+  const lower = key.toLowerCase();
+  for (const kws of Object.values(countryMap)) {
+    if (kws.includes(lower)) return kws;
+  }
+  return [lower];
+}
+
+function countriesMatch(candCountry, filterCountry) {
+  const c = String(candCountry || '').trim().toLowerCase();
+  const f = String(filterCountry || '').trim().toLowerCase();
+  if (!c || !f) return false;
+  if (c === f) return true;
+  const fKws = getCountryKeywords(filterCountry);
+  const cKws = getCountryKeywords(candCountry);
+  return fKws.includes(c) || cKws.includes(f);
 }
 
 /**
@@ -477,7 +505,23 @@ export function filterAndRankCandidates(candidates, userInputs, minSurvivors = 2
     const k = String(getKey(c));
     if (usedKeys.has(k)) continue;
     usedKeys.add(k);
-    result.push(c);
+    if (c._eval && c._eval.isCountryMismatch) {
+      const cappedScore = Math.min(40, Math.max(0, Number(c._eval.score || c.score) || 35));
+      result.push({
+        ...c,
+        score: cappedScore,
+        isCrossCountryBackfill: true,
+        matchLabel: 'Khác quốc gia (gợi ý mở rộng)',
+        _eval: {
+          ...c._eval,
+          score: cappedScore,
+          isCrossCountryBackfill: true,
+          matchLabel: 'Khác quốc gia (gợi ý mở rộng)'
+        }
+      });
+    } else {
+      result.push(c);
+    }
   }
 
   return result.sort((a, b) => (b._eval?.score || 0) - (a._eval?.score || 0));

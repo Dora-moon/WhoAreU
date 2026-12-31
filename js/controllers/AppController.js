@@ -46,6 +46,7 @@ export class AppController {
     this.storyModel = new StoryModel();
     this.inventoryModel = new InventoryModel();
     this.inventoryModel.userProfileModel = this.userProfileModel;
+    this.cardView.inventoryModel = this.inventoryModel;
     this.userProfileModel.inventoryModel = this.inventoryModel;
     this.userProfileModel.gachaModel = this.gachaModel;
     this.userProfileModel.storyModel = this.storyModel;

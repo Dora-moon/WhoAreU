@@ -7,6 +7,21 @@
 import { WIN_INDEX } from '../models/GachaModel.js';
 
 export class GachaController {
+  _snapshotRecipeFilters(inp) {
+    const src = inp || (this.userProfileModel ? this.userProfileModel.getInputs() : {}) || {};
+    const fields = (this.userProfileModel && this.userProfileModel.fields) || {};
+    return {
+      universe: src.universe || fields.universe || 'historical',
+      country: src.country || fields.country || 'any',
+      gender: src.tgender || src.gender || fields.tGender || 'any',
+      ethnicity: src.ethnicity || fields.ethnicity || 'any',
+      religion: src.religion || fields.religion || 'any',
+      era: src.selectedMinYear ?? src.eraYear ?? src.era ?? fields.era ?? 1900,
+      skinTone: src.skinTone || fields.skinTone || 'any',
+      hobby: src.hobbies || src.hobby || fields.uHobby || ''
+    };
+  }
+
   // Persist every card pulled in a multi-pull to the Museum of Curiosities.
   // This must run even when /api/character-pool is empty or offline — the
   // inventory is a local-first collection, so a failed remote fetch must
@@ -16,12 +31,19 @@ export class GachaController {
     if (!this.inventoryModel) return;
     const L = this.userProfileModel ? this.userProfileModel.lang : 'en';
     const t = k => this.userProfileModel ? this.userProfileModel.t(k) : k;
+    const filterSnap = this._snapshotRecipeFilters(inp);
     const seen = new Set();
     pulls.forEach(card => {
       if (!card || !card.name) return;
       const key = String(card.name).toLowerCase().trim();
       if (seen.has(key)) return;
       seen.add(key);
+
+      const cardFilters = (card.recipe_filters && Object.keys(card.recipe_filters).length)
+        ? card.recipe_filters
+        : { ...filterSnap };
+      card.recipe_filters = cardFilters;
+      if (card.recipe_note === undefined) card.recipe_note = '';
 
       const st = card._story || {
         en: {
@@ -45,6 +67,8 @@ export class GachaController {
       this.inventoryModel.addItem({
         id: 'mp_' + (card.pageid != null ? card.pageid : key),
         card_id: 'mp_' + (card.pageid != null ? card.pageid : key),
+        recipe_note: card.recipe_note || '',
+        recipe_filters: cardFilters,
         card: {
           name: card.name,
           birth: card.birth != null ? Number(card.birth) : null,
@@ -65,7 +89,9 @@ export class GachaController {
           gender: card.gender || null,
           targetRole: card.targetRole || null,
           ethnicity: card.ethnicity || null,
-          religion: card.religion || null
+          religion: card.religion || null,
+          recipe_note: card.recipe_note || '',
+          recipe_filters: cardFilters
         },
         st,
         absurd: card.absurd != null ? card.absurd : 50,
@@ -271,6 +297,8 @@ export class GachaController {
       this.rouletteView.triggerScreenEffects(winner.tier);
 
       this.currentCard = winner;
+      winner.recipe_filters = this._snapshotRecipeFilters(inp);
+      if (winner.recipe_note === undefined) winner.recipe_note = '';
       await new Promise(r => setTimeout(r, 500));
 
       // Pre-calculate clean Wikipedia dossier

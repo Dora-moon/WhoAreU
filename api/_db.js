@@ -63,6 +63,8 @@ export async function ensureTables() {
             religion TEXT,
             story_json JSONB,
             img_url TEXT,
+            recipe_note TEXT DEFAULT '',
+            recipe_filters JSONB DEFAULT '{}'::jsonb,
             is_exported BOOLEAN DEFAULT FALSE,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
           );
@@ -84,6 +86,14 @@ export async function ensureTables() {
         // so cards reloaded from the DB always keep their portrait.
         try {
           await sql`ALTER TABLE user_cards ADD COLUMN IF NOT EXISTS img_url TEXT;`;
+        } catch (e) {}
+
+        // Personal editable recipe notes & filter snapshots on user_cards.
+        try {
+          await sql`ALTER TABLE user_cards ADD COLUMN IF NOT EXISTS recipe_note TEXT DEFAULT '';`;
+        } catch (e) {}
+        try {
+          await sql`ALTER TABLE user_cards ADD COLUMN IF NOT EXISTS recipe_filters JSONB DEFAULT '{}'::jsonb;`;
         } catch (e) {}
 
         // Persistent Neon Character Pool — every discovered Wikipedia & Fandom
@@ -270,7 +280,13 @@ export async function getUserCards(userId) {
   if (!sql) {
     const list = [];
     fallbackStore.cards.forEach(c => {
-      if (c.user_id === userId) list.push(c);
+      if (c.user_id === userId) {
+        list.push({
+          ...c,
+          recipe_note: typeof c.recipe_note === 'string' ? c.recipe_note : '',
+          recipe_filters: normalizeSettingsObj(c.recipe_filters)
+        });
+      }
     });
     return list.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   }
@@ -278,13 +294,18 @@ export async function getUserCards(userId) {
   await ensureTables();
 
   const result = await sql`
-    SELECT card_id, user_id, target_name, target_role, rarity, era, ethnicity, religion, story_json, img_url, is_exported, created_at
+    SELECT card_id, user_id, target_name, target_role, rarity, era, ethnicity, religion,
+           story_json, img_url, recipe_note, recipe_filters, is_exported, created_at
     FROM user_cards
     WHERE user_id = ${userId}
     ORDER BY created_at DESC;
   `;
 
-  return getRows(result);
+  return getRows(result).map(r => ({
+    ...r,
+    recipe_note: typeof r.recipe_note === 'string' ? r.recipe_note : '',
+    recipe_filters: normalizeSettingsObj(r.recipe_filters)
+  }));
 }
 
 export async function insertUserCard({
@@ -297,11 +318,15 @@ export async function insertUserCard({
   ethnicity,
   religion,
   story_json,
-  img_url
+  img_url,
+  recipe_note,
+  recipe_filters
 }) {
   // Generate a valid card_id if not provided or if provided one is not a valid integer-like string
   const providedCardId = card_id;
   const cardId = providedCardId && /^\d+$/.test(String(providedCardId)) ? String(providedCardId) : ('crd_' + (crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).substring(2, 8))));
+  const cleanNote = recipe_note != null ? String(recipe_note).slice(0, 2000) : '';
+  const cleanFilters = normalizeSettingsObj(recipe_filters);
 
   if (!sql) {
     // Also ensure user_resources exists
@@ -324,6 +349,8 @@ export async function insertUserCard({
       religion: religion || '',
       story_json: storyObj,
       img_url: img_url || '',
+      recipe_note: cleanNote,
+      recipe_filters: cleanFilters,
       is_exported: false,
       created_at: new Date().toISOString()
     };
@@ -340,14 +367,19 @@ export async function insertUserCard({
     ON CONFLICT (user_id) DO NOTHING;
   `;
 
-  // Ensure img_url column exists (migration-safe)
+  // Ensure columns exist (migration-safe)
   try {
     await sql`ALTER TABLE user_cards ADD COLUMN IF NOT EXISTS img_url TEXT;`;
-  } catch (e) {
-    // ignore if already exists or any other error
-  }
+  } catch (e) {}
+  try {
+    await sql`ALTER TABLE user_cards ADD COLUMN IF NOT EXISTS recipe_note TEXT DEFAULT '';`;
+  } catch (e) {}
+  try {
+    await sql`ALTER TABLE user_cards ADD COLUMN IF NOT EXISTS recipe_filters JSONB DEFAULT '{}'::jsonb;`;
+  } catch (e) {}
 
   const jsonStr = typeof story_json === 'string' ? story_json : JSON.stringify(story_json || {});
+  const filtersStr = JSON.stringify(cleanFilters);
 
   // If a valid integer card_id was provided, do upsert; otherwise insert new without card_id in conflict
   if (providedCardId && /^\d+$/.test(String(providedCardId))) {
@@ -363,6 +395,8 @@ export async function insertUserCard({
         religion,
         story_json,
         img_url,
+        recipe_note,
+        recipe_filters,
         is_exported,
         created_at
       ) VALUES (
@@ -376,6 +410,8 @@ export async function insertUserCard({
         ${religion || ''},
         ${jsonStr}::jsonb,
         ${img_url || null},
+        ${cleanNote},
+        ${filtersStr}::jsonb,
         FALSE,
         CURRENT_TIMESTAMP
       )
@@ -387,7 +423,9 @@ export async function insertUserCard({
         ethnicity = EXCLUDED.ethnicity,
         religion = EXCLUDED.religion,
         story_json = EXCLUDED.story_json,
-        img_url = COALESCE(EXCLUDED.img_url, user_cards.img_url);
+        img_url = COALESCE(EXCLUDED.img_url, user_cards.img_url),
+        recipe_note = CASE WHEN EXCLUDED.recipe_note <> '' THEN EXCLUDED.recipe_note ELSE user_cards.recipe_note END,
+        recipe_filters = CASE WHEN EXCLUDED.recipe_filters <> '{}'::jsonb THEN EXCLUDED.recipe_filters ELSE user_cards.recipe_filters END;
     `;
   } else {
     // New card: insert without card_id in VALUES, let SERIAL/auto generate, return card_id
@@ -402,6 +440,8 @@ export async function insertUserCard({
         religion,
         story_json,
         img_url,
+        recipe_note,
+        recipe_filters,
         is_exported,
         created_at
       ) VALUES (
@@ -414,6 +454,8 @@ export async function insertUserCard({
         ${religion || ''},
         ${jsonStr}::jsonb,
         ${img_url || null},
+        ${cleanNote},
+        ${filtersStr}::jsonb,
         FALSE,
         CURRENT_TIMESTAMP
       )
@@ -426,6 +468,63 @@ export async function insertUserCard({
   }
 
   return cardId;
+}
+
+export async function updateUserCardRecipeNote(userId, cardId, recipeNote, recipeFilters) {
+  if (!userId || !cardId) {
+    return { success: false, error: 'userId and cardId required' };
+  }
+  const cleanUser = String(userId).trim();
+  const cleanCard = String(cardId).trim();
+  const cleanNote = recipeNote != null ? String(recipeNote).slice(0, 2000) : '';
+  const hasFilters = recipeFilters !== undefined && recipeFilters !== null;
+  const cleanFilters = hasFilters ? normalizeSettingsObj(recipeFilters) : null;
+
+  if (!sql) {
+    const existing = fallbackStore.cards.get(cleanCard);
+    if (!existing || existing.user_id !== cleanUser) {
+      return { success: false, error: 'Card not found for user', card_id: cleanCard };
+    }
+    existing.recipe_note = cleanNote;
+    if (hasFilters) {
+      existing.recipe_filters = {
+        ...normalizeSettingsObj(existing.recipe_filters),
+        ...cleanFilters
+      };
+    } else {
+      existing.recipe_filters = normalizeSettingsObj(existing.recipe_filters);
+    }
+    fallbackStore.cards.set(cleanCard, existing);
+    return {
+      success: true,
+      card_id: cleanCard,
+      recipe_note: existing.recipe_note,
+      recipe_filters: existing.recipe_filters
+    };
+  }
+
+  await ensureTables();
+  const filtersStr = hasFilters ? JSON.stringify(cleanFilters) : null;
+  const res = await sql`
+    UPDATE user_cards
+    SET recipe_note = ${cleanNote},
+        recipe_filters = CASE
+          WHEN ${filtersStr !== null} THEN COALESCE(user_cards.recipe_filters, '{}'::jsonb) || COALESCE(${filtersStr}::jsonb, '{}'::jsonb)
+          ELSE COALESCE(user_cards.recipe_filters, '{}'::jsonb)
+        END
+    WHERE card_id = ${cleanCard} AND user_id = ${cleanUser}
+    RETURNING card_id, recipe_note, recipe_filters;
+  `;
+  const rows = getRows(res);
+  if (!rows.length) {
+    return { success: false, error: 'Card not found for user', card_id: cleanCard };
+  }
+  return {
+    success: true,
+    card_id: String(rows[0].card_id),
+    recipe_note: typeof rows[0].recipe_note === 'string' ? rows[0].recipe_note : '',
+    recipe_filters: normalizeSettingsObj(rows[0].recipe_filters)
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -783,4 +882,247 @@ export async function trackCardExport(cardId, userId = null) {
     is_exported: true,
     total_exports: totalExports
   };
+}
+
+// ---------------------------------------------------------------------------
+// Idempotent Seed — Iconic Historical Figures
+// ---------------------------------------------------------------------------
+export const FAMOUS_HISTORICAL_FIGURES = [
+  {
+    char_key: 'adolf_hitler',
+    name: 'Adolf Hitler',
+    en_title: 'Adolf Hitler',
+    universe: 'historical',
+    country: 'austria',
+    gender: 'male',
+    ethnicity: 'german',
+    religion: 'any',
+    era_year: 1889,
+    target_role: 'Chính trị gia / Nhà độc tài',
+    bio_vi: 'Adolf Hitler (1889–1945) là chính trị gia người Đức gốc Áo, lãnh đạo Đảng Quốc Xã và là nhân vật trung tâm trong Thế chiến II.',
+    bio_en: 'Adolf Hitler (1889–1945) was an Austrian-born German politician who led the Nazi Party and initiated World War II in Europe.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/e/e1/Hitler_portrait_crop.jpg',
+    source_wiki: 'seed'
+  },
+  {
+    char_key: 'leonardo_da_vinci',
+    name: 'Leonardo da Vinci',
+    en_title: 'Leonardo da Vinci',
+    universe: 'historical',
+    country: 'italy',
+    gender: 'male',
+    ethnicity: 'roman_italic',
+    religion: 'christianity',
+    era_year: 1452,
+    target_role: 'Nhà bác học / Họa sĩ Phục hưng',
+    bio_vi: 'Leonardo da Vinci (1452–1519) là danh họa, nhà khoa học và nhà phát minh vĩ đại người Ý thời Phục hưng.',
+    bio_en: 'Leonardo da Vinci (1452–1519) was an Italian polymath of the High Renaissance active as a painter, draughtsman, engineer, and scientist.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/c/cb/Francesco_Melzi_-_Portrait_of_Leonardo.png',
+    source_wiki: 'seed'
+  },
+  {
+    char_key: 'julius_caesar',
+    name: 'Julius Caesar',
+    en_title: 'Julius Caesar',
+    universe: 'historical',
+    country: 'italy',
+    gender: 'male',
+    ethnicity: 'roman_italic',
+    religion: 'polytheism',
+    era_year: -100,
+    target_role: 'Tướng lĩnh / Nhà độc tài La Mã',
+    bio_vi: 'Julius Caesar (100–44 TCN) là vị tướng và chính trị gia kiệt xuất của Cộng hòa La Mã.',
+    bio_en: 'Julius Caesar (100–44 BC) was a Roman general and statesman who played a critical role in the rise of the Roman Empire.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/6/62/Rimini083.jpg',
+    source_wiki: 'seed'
+  },
+  {
+    char_key: 'genghis_khan',
+    name: 'Genghis Khan',
+    en_title: 'Genghis Khan',
+    universe: 'historical',
+    country: 'mongolia',
+    gender: 'male',
+    ethnicity: 'mongolian',
+    religion: 'any',
+    era_year: 1162,
+    target_role: 'Đại hãn / Người sáng lập Đế quốc Mông Cổ',
+    bio_vi: 'Thành Cát Tư Hãn (1162–1227) là người sáng lập và là Đại hãn đầu tiên của Đế quốc Mông Cổ.',
+    bio_en: 'Genghis Khan (c. 1162–1227) was the founder and first Great Khan of the Mongol Empire.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/3/35/YuanEmperorAlbumGenghisPortrait.jpg',
+    source_wiki: 'seed'
+  },
+  {
+    char_key: 'cleopatra',
+    name: 'Cleopatra',
+    en_title: 'Cleopatra',
+    universe: 'historical',
+    country: 'egypt',
+    gender: 'female',
+    ethnicity: 'greek',
+    religion: 'polytheism',
+    era_year: -69,
+    target_role: 'Nữ hoàng Ai Cập cổ đại',
+    bio_vi: 'Cleopatra VII (69–30 TCN) là vị Pharaoh cuối cùng trị vì Ai Cập cổ đại thuộc triều đại Ptolemy.',
+    bio_en: 'Cleopatra VII Philopator (69–30 BC) was Queen of the Ptolemaic Kingdom of Egypt and its last active ruler.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/3/3e/Kleopatra-VII.-Altes-Museum-Berlin1.jpg',
+    source_wiki: 'seed'
+  },
+  {
+    char_key: 'nikola_tesla',
+    name: 'Nikola Tesla',
+    en_title: 'Nikola Tesla',
+    universe: 'historical',
+    country: 'serbia',
+    gender: 'male',
+    ethnicity: 'slavic',
+    religion: 'christianity',
+    era_year: 1856,
+    target_role: 'Nhà phát minh / Kỹ sư điện',
+    bio_vi: 'Nikola Tesla (1856–1943) là nhà phát minh, kỹ sư điện và nhà vật lý nổi tiếng với hệ thống điện xoay chiều AC.',
+    bio_en: 'Nikola Tesla (1856–1943) was a Serbian-American inventor and electrical engineer best known for the modern alternating current (AC) electricity system.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/7/79/Tesla_circa_1890.jpeg',
+    source_wiki: 'seed'
+  },
+  {
+    char_key: 'sigmund_freud',
+    name: 'Sigmund Freud',
+    en_title: 'Sigmund Freud',
+    universe: 'historical',
+    country: 'austria',
+    gender: 'male',
+    ethnicity: 'jewish',
+    religion: 'atheist',
+    era_year: 1856,
+    target_role: 'Nhà tâm thần học / Cha đẻ Phân tâm học',
+    bio_vi: 'Sigmund Freud (1856–1939) là bác sĩ thần kinh người Áo và là người sáng lập ngành phân tâm học.',
+    bio_en: 'Sigmund Freud (1856–1939) was an Austrian neurologist and the founder of psychoanalysis.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/3/36/Sigmund_Freud%2C_by_Max_Halberstadt_%28cropped%29.jpg',
+    source_wiki: 'seed'
+  },
+  {
+    char_key: 'yuri_gagarin',
+    name: 'Yuri Gagarin',
+    en_title: 'Yuri Gagarin',
+    universe: 'historical',
+    country: 'russia',
+    gender: 'male',
+    ethnicity: 'slavic',
+    religion: 'atheist',
+    era_year: 1934,
+    target_role: 'Phi hành gia Liên Xô',
+    bio_vi: 'Yuri Gagarin (1934–1968) là phi hành gia Liên Xô, người đầu tiên bay vào không gian năm 1961.',
+    bio_en: 'Yuri Gagarin (1934–1968) was a Soviet pilot and cosmonaut who became the first human to journey into outer space.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/e/e6/Yuri_Gagarin_1961_-_Restoration.jpg',
+    source_wiki: 'seed'
+  },
+  {
+    char_key: 'tran_hung_dao',
+    name: 'Trần Hưng Đạo',
+    en_title: 'Trần Hưng Đạo',
+    universe: 'historical',
+    country: 'vietnam',
+    gender: 'male',
+    ethnicity: 'vietnamese',
+    religion: 'buddhism',
+    era_year: 1228,
+    target_role: 'Quốc công Tiết chế / Danh tướng nhà Trần',
+    bio_vi: 'Hưng Đạo Đại Vương Trần Quốc Tuấn (1228–1300) là nhà quân sự thiên tài của Việt Nam, ba lần đánh bại quân Nguyên–Mông.',
+    bio_en: 'Trần Hưng Đạo (1228–1300) was a Vietnamese royal prince, statesman, and supreme military commander who repelled three Mongol invasions.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/b/b7/Tr%E1%BA%A7n_H%C6%B0ng_%C4%90%E1%BA%A1o_statue_in_Ho_Chi_Minh_City.jpg',
+    source_wiki: 'seed'
+  },
+  {
+    char_key: 'vo_nguyen_giap',
+    name: 'Võ Nguyên Giáp',
+    en_title: 'Võ Nguyên Giáp',
+    universe: 'historical',
+    country: 'vietnam',
+    gender: 'male',
+    ethnicity: 'vietnamese',
+    religion: 'atheist',
+    era_year: 1911,
+    target_role: 'Đại tướng Quân đội Nhân dân Việt Nam',
+    bio_vi: 'Đại tướng Võ Nguyên Giáp (1911–2013) là Tổng tư lệnh đầu tiên của Quân đội Nhân dân Việt Nam, người chỉ huy chiến thắng Điện Biên Phủ.',
+    bio_en: 'Võ Nguyên Giáp (1911–2013) was a Vietnamese general and politician renowned for his command in the First Indochina War and Vietnam War.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/4/45/Vo_Nguyen_Giap_1954.jpg',
+    source_wiki: 'seed'
+  },
+  {
+    char_key: 'ho_chi_minh',
+    name: 'Hồ Chí Minh',
+    en_title: 'Ho Chi Minh',
+    universe: 'historical',
+    country: 'vietnam',
+    gender: 'male',
+    ethnicity: 'vietnamese',
+    religion: 'atheist',
+    era_year: 1890,
+    target_role: 'Chủ tịch nước / Nhà cách mạng Việt Nam',
+    bio_vi: 'Chủ tịch Hồ Chí Minh (1890–1969) là nhà cách mạng, người sáng lập nước Việt Nam Dân chủ Cộng hòa.',
+    bio_en: 'Ho Chi Minh (1890–1969) was a Vietnamese revolutionary and statesman who founded the Democratic Republic of Vietnam.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/1/1c/Ho_Chi_Minh_1946.jpg',
+    source_wiki: 'seed'
+  },
+  {
+    char_key: 'nguyen_trai',
+    name: 'Nguyễn Trãi',
+    en_title: 'Nguyễn Trãi',
+    universe: 'historical',
+    country: 'vietnam',
+    gender: 'male',
+    ethnicity: 'vietnamese',
+    religion: 'buddhism',
+    era_year: 1380,
+    target_role: 'Danh nhân văn hóa / Khai quốc công thần nhà Lê',
+    bio_vi: 'Nguyễn Trãi (1380–1442) là nhà chính trị, nhà văn, anh hùng dân tộc Việt Nam và là tác giả Bình Ngô đại cáo.',
+    bio_en: 'Nguyễn Trãi (1380–1442) was a celebrated Vietnamese Confucian scholar, poet, politician, and master strategist of the Later Lê dynasty.',
+    img_url: 'https://upload.wikimedia.org/wikipedia/commons/8/87/Nguyen_Trai_statue.jpg',
+    source_wiki: 'seed'
+  }
+];
+
+let _famousSeeded = false;
+
+export async function seedFamousFiguresIfMissing({ force = false } = {}) {
+  if (_famousSeeded && !force) {
+    return { success: true, skipped: true, seeded: 0 };
+  }
+  const missing = [];
+  if (!sql) {
+    for (const fig of FAMOUS_HISTORICAL_FIGURES) {
+      if (!fallbackStore.discoveredCharacters.has(fig.char_key)) {
+        missing.push(fig);
+      }
+    }
+    if (!missing.length) {
+      _famousSeeded = true;
+      return { success: true, skipped: true, seeded: 0, total: fallbackStore.discoveredCharacters.size };
+    }
+    const res = await upsertDiscoveredCharacters(missing);
+    _famousSeeded = true;
+    return { success: true, seeded: res.inserted || missing.length, total: res.total };
+  }
+
+  try {
+    await ensureTables();
+    const keys = FAMOUS_HISTORICAL_FIGURES.map(f => f.char_key);
+    const existingRes = await sql`
+      SELECT char_key FROM discovered_characters WHERE char_key = ANY(${keys})
+    `;
+    const existingSet = new Set(getRows(existingRes).map(r => r.char_key));
+    for (const fig of FAMOUS_HISTORICAL_FIGURES) {
+      if (!existingSet.has(fig.char_key)) missing.push(fig);
+    }
+    if (!missing.length) {
+      _famousSeeded = true;
+      return { success: true, skipped: true, seeded: 0 };
+    }
+    const res = await upsertDiscoveredCharacters(missing);
+    _famousSeeded = true;
+    return { success: true, seeded: res.inserted || 0, total: res.total, errors: res.errors || [] };
+  } catch (err) {
+    console.warn('[DB] seedFamousFiguresIfMissing error:', err.message || err);
+    return { success: false, seeded: 0, error: err.message || String(err) };
+  }
 }

@@ -7,7 +7,7 @@
  * across sessions. Falls back to `fallbackStore` when `DATABASE_URL` is absent.
  */
 
-import { queryDiscoveredCharacters, upsertDiscoveredCharacters } from './_db.js';
+import { queryDiscoveredCharacters, upsertDiscoveredCharacters, seedFamousFiguresIfMissing } from './_db.js';
 
 // --- Vercel-safe helpers ------------------------------------------------
 // Vercel's serverless runtime sometimes delivers req.body as a raw JSON
@@ -163,6 +163,7 @@ export default async function handler(req, res) {
   // client still receives a 200 with fallback: true.
   try {
     if (req.method === 'GET') {
+      await seedFamousFiguresIfMissing();
       const q = req.query || {};
       const universe = q.universe || undefined;
       const country = q.country || undefined;
