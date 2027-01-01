@@ -26,10 +26,82 @@ function normalizeSettingsObj(raw) {
 
 // Fallback in-memory store for local testing without database connection string
 export const fallbackStore = {
-  resources: new Map(), // userId -> { user_id, gems: 1600, pity_counter: 0, total_spins: 0, total_exports: 0, settings_json: {} }
+  resources: new Map(), // userId -> { user_id, gems: 1600, pity_counter: 0, total_spins: 0, total_exports: 0, is_admin: false, settings_json: {} }
   cards: new Map(),      // card_id -> card
   discoveredCharacters: new Map() // char_key -> discovered character record
 };
+
+// Default upgrade state persisted inside user_resources.settings_json.upgrade
+export const DEFAULT_UPGRADE_STATE = Object.freeze({
+  level: 1,
+  upgradeTickets: 0,
+  detailModeTicket: false,
+  detailModeEnabled: false,
+  detailWeights: {
+    country: 25,
+    gender: 20,
+    era: 15,
+    hobby: 25,
+    ethnicity: 20,
+    religion: 15
+  },
+  autoTickets: 0,
+  autoActiveUntil: 0,
+  autoSpeedBoost: false,
+  autoLog: []
+});
+
+export function normalizeUpgradeStateObj(raw) {
+  const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const dw = (src.detailWeights && typeof src.detailWeights === 'object') ? src.detailWeights : {};
+  return {
+    level: Math.max(1, Math.min(10, Math.floor(Number(src.level) || 1))),
+    upgradeTickets: Math.max(0, Math.floor(Number(src.upgradeTickets) || 0)),
+    detailModeTicket: Boolean(src.detailModeTicket),
+    detailModeEnabled: Boolean(src.detailModeEnabled),
+    detailWeights: {
+      country: Math.max(0, Math.min(100, Number.isFinite(Number(dw.country)) ? Math.round(Number(dw.country)) : 25)),
+      gender: Math.max(0, Math.min(100, Number.isFinite(Number(dw.gender)) ? Math.round(Number(dw.gender)) : 20)),
+      era: Math.max(0, Math.min(100, Number.isFinite(Number(dw.era)) ? Math.round(Number(dw.era)) : 15)),
+      hobby: Math.max(0, Math.min(100, Number.isFinite(Number(dw.hobby)) ? Math.round(Number(dw.hobby)) : 25)),
+      ethnicity: Math.max(0, Math.min(100, Number.isFinite(Number(dw.ethnicity)) ? Math.round(Number(dw.ethnicity)) : 20)),
+      religion: Math.max(0, Math.min(100, Number.isFinite(Number(dw.religion)) ? Math.round(Number(dw.religion)) : 15))
+    },
+    autoTickets: Math.max(0, Math.floor(Number(src.autoTickets) || 0)),
+    autoActiveUntil: Math.max(0, Number(src.autoActiveUntil) || 0),
+    autoSpeedBoost: Boolean(src.autoSpeedBoost),
+    autoLog: Array.isArray(src.autoLog) ? src.autoLog.slice(-50) : []
+  };
+}
+
+// Server-side admin allowlist from environment variable ADMIN_USER_IDS (comma-separated).
+export function isAllowlistedAdmin(userId) {
+  if (!userId) return false;
+  const raw = process.env.ADMIN_USER_IDS || '';
+  if (!raw.trim()) return false;
+  const list = raw.split(',').map(s => s.trim()).filter(Boolean);
+  return list.includes(String(userId).trim());
+}
+
+export async function isServerAdminUser(userId) {
+  if (!userId) return false;
+  if (isAllowlistedAdmin(userId)) return true;
+  if (!sql) {
+    const row = fallbackStore.resources.get(userId);
+    return Boolean(row && row.is_admin === true);
+  }
+  await ensureTables();
+  const res = await sql`
+    SELECT is_admin FROM user_resources WHERE user_id = ${userId} LIMIT 1;
+  `;
+  const rows = getRows(res);
+  return Boolean(rows.length && rows[0].is_admin === true);
+}
+
+// Process-level locks for atomic card-to-ticket exchanges (double-click / race guard)
+const _exchangeIdempotencyCache = new Map(); // idempotencyKey -> { ts, result }
+const _exchangeCardLocks = new Set();        // card_id currently inside an exchange transaction
+const _exchangeUserLocks = new Set();        // user_id currently inside an exchange transaction
 
 let initPromise = null;
 
@@ -46,6 +118,7 @@ export async function ensureTables() {
             pity_counter INTEGER NOT NULL DEFAULT 0,
             total_spins INTEGER NOT NULL DEFAULT 0,
             total_exports INTEGER NOT NULL DEFAULT 0,
+            is_admin BOOLEAN NOT NULL DEFAULT FALSE,
             settings_json JSONB DEFAULT '{}'::jsonb,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -80,6 +153,11 @@ export async function ensureTables() {
         // Add settings_json column if it doesn't exist (for migrations).
         try {
           await sql`ALTER TABLE user_resources ADD COLUMN IF NOT EXISTS settings_json JSONB DEFAULT '{}'::jsonb;`;
+        } catch (e) {}
+
+        // Server-validated admin privilege column (never writable from client payloads).
+        try {
+          await sql`ALTER TABLE user_resources ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;`;
         } catch (e) {}
 
         // Add img_url column to user_cards if it doesn't exist (for migrations),
@@ -147,15 +225,20 @@ export async function getUserResources(userId, defaultGems = 1600) {
         pity_counter: 0,
         total_spins: 0,
         total_exports: 0,
-        settings_json: {},
+        is_admin: isAllowlistedAdmin(userId),
+        settings_json: { upgrade: normalizeUpgradeStateObj({}) },
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       });
     }
     const row = fallbackStore.resources.get(userId);
+    const settings = normalizeSettingsObj(row.settings_json);
+    settings.upgrade = normalizeUpgradeStateObj(settings.upgrade);
+    const isAdmin = Boolean(row.is_admin === true || isAllowlistedAdmin(row.user_id));
     return {
       ...row,
-      settings_json: normalizeSettingsObj(row.settings_json),
+      is_admin: isAdmin,
+      settings_json: settings,
       exists: alreadyExists,
       isNewUser: !alreadyExists
     };
@@ -164,7 +247,7 @@ export async function getUserResources(userId, defaultGems = 1600) {
   await ensureTables();
 
   const result = await sql`
-    SELECT user_id, user_name, gems, pity_counter, total_spins, total_exports, settings_json, created_at, updated_at
+    SELECT user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, settings_json, created_at, updated_at
     FROM user_resources
     WHERE user_id = ${userId}
     LIMIT 1;
@@ -172,26 +255,35 @@ export async function getUserResources(userId, defaultGems = 1600) {
   const rows = getRows(result);
 
   if (rows && rows.length > 0) {
+    const settings = normalizeSettingsObj(rows[0].settings_json);
+    settings.upgrade = normalizeUpgradeStateObj(settings.upgrade);
+    const isAdmin = Boolean(rows[0].is_admin === true || isAllowlistedAdmin(rows[0].user_id));
     return {
       ...rows[0],
-      settings_json: normalizeSettingsObj(rows[0].settings_json),
+      is_admin: isAdmin,
+      settings_json: settings,
       exists: true,
       isNewUser: false
     };
   }
 
-  // If userId does not exist, initialize with default starting Gems and empty settings
+  // If userId does not exist, initialize with default starting Gems and safe upgrade defaults
+  const defaultSettingsStr = JSON.stringify({ upgrade: normalizeUpgradeStateObj({}) });
   const initRes = await sql`
-    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports, settings_json)
-    VALUES (${userId}, '', ${defaultGems}, 0, 0, 0, '{}'::jsonb)
+    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, settings_json)
+    VALUES (${userId}, '', ${defaultGems}, 0, 0, 0, FALSE, ${defaultSettingsStr}::jsonb)
     ON CONFLICT (user_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP
-    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, settings_json, created_at, updated_at;
+    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, settings_json, created_at, updated_at;
   `;
   const initRows = getRows(initRes);
+  const initSettings = normalizeSettingsObj(initRows[0] && initRows[0].settings_json);
+  initSettings.upgrade = normalizeUpgradeStateObj(initSettings.upgrade);
+  const isAdmin = Boolean((initRows[0] && initRows[0].is_admin === true) || isAllowlistedAdmin(userId));
 
   return {
     ...initRows[0],
-    settings_json: normalizeSettingsObj(initRows[0] && initRows[0].settings_json),
+    is_admin: isAdmin,
+    settings_json: initSettings,
     exists: false,
     isNewUser: true
   };
@@ -201,7 +293,15 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
   if (!userId) return null;
 
   const hasSettings = (settings_json !== undefined && settings_json !== null) || (settings !== undefined && settings !== null);
-  const incomingSettings = hasSettings ? normalizeSettingsObj(settings_json !== undefined ? settings_json : settings) : null;
+  let incomingSettings = hasSettings ? normalizeSettingsObj(settings_json !== undefined ? settings_json : settings) : null;
+  // Strip any client-supplied admin flags from settings_json so admin can NEVER be forged.
+  if (incomingSettings) {
+    delete incomingSettings.isAdmin;
+    delete incomingSettings.is_admin;
+    if (incomingSettings.upgrade !== undefined) {
+      incomingSettings.upgrade = normalizeUpgradeStateObj(incomingSettings.upgrade);
+    }
+  }
 
   if (!sql) {
     if (!fallbackStore.resources.has(userId)) {
@@ -212,7 +312,8 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
         pity_counter: 0,
         total_spins: 0,
         total_exports: 0,
-        settings_json: {},
+        is_admin: isAllowlistedAdmin(userId),
+        settings_json: { upgrade: normalizeUpgradeStateObj({}) },
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       });
@@ -224,25 +325,33 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
     if (total_spins !== undefined && total_spins !== null) current.total_spins = Number(total_spins);
     if (total_exports !== undefined && total_exports !== null) current.total_exports = Number(total_exports);
     if (incomingSettings !== null) {
-      current.settings_json = {
+      const merged = {
         ...normalizeSettingsObj(current.settings_json),
         ...incomingSettings
       };
+      delete merged.isAdmin;
+      delete merged.is_admin;
+      merged.upgrade = normalizeUpgradeStateObj(merged.upgrade);
+      current.settings_json = merged;
     } else {
-      current.settings_json = normalizeSettingsObj(current.settings_json);
+      const curSettings = normalizeSettingsObj(current.settings_json);
+      curSettings.upgrade = normalizeUpgradeStateObj(curSettings.upgrade);
+      current.settings_json = curSettings;
     }
     current.updated_at = new Date().toISOString();
     fallbackStore.resources.set(userId, current);
-    return { ...current, settings_json: normalizeSettingsObj(current.settings_json) };
+    const isAdmin = Boolean(current.is_admin === true || isAllowlistedAdmin(userId));
+    return { ...current, is_admin: isAdmin, settings_json: normalizeSettingsObj(current.settings_json) };
   }
 
   await ensureTables();
 
   const settingsJsonStr = incomingSettings !== null ? JSON.stringify(incomingSettings) : null;
 
-  // Upsert user_resources — merge settings_json so partial syncs never wipe saved settings
+  // Upsert user_resources — merge settings_json so partial syncs never wipe saved settings.
+  // Never writes is_admin from client requests.
   const res = await sql`
-    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports, settings_json, updated_at)
+    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, settings_json, updated_at)
     VALUES (
       ${userId},
       COALESCE(${user_name !== undefined && user_name !== null ? String(user_name) : null}, ''),
@@ -250,6 +359,7 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
       COALESCE(${pity_counter !== undefined && pity_counter !== null ? Number(pity_counter) : null}, 0),
       COALESCE(${total_spins !== undefined && total_spins !== null ? Number(total_spins) : null}, 0),
       COALESCE(${total_exports !== undefined && total_exports !== null ? Number(total_exports) : null}, 0),
+      FALSE,
       COALESCE(${settingsJsonStr}::jsonb, '{}'::jsonb),
       CURRENT_TIMESTAMP
     )
@@ -264,13 +374,17 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
         ELSE COALESCE(user_resources.settings_json, '{}'::jsonb)
       END,
       updated_at = CURRENT_TIMESTAMP
-    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, settings_json, created_at, updated_at;
+    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, settings_json, created_at, updated_at;
   `;
   const rows = getRows(res);
+  const savedSettings = normalizeSettingsObj(rows[0] && rows[0].settings_json);
+  savedSettings.upgrade = normalizeUpgradeStateObj(savedSettings.upgrade);
+  const isAdmin = Boolean((rows[0] && rows[0].is_admin === true) || isAllowlistedAdmin(userId));
 
   return {
     ...rows[0],
-    settings_json: normalizeSettingsObj(rows[0] && rows[0].settings_json)
+    is_admin: isAdmin,
+    settings_json: savedSettings
   };
 }
 
@@ -1124,5 +1238,277 @@ export async function seedFamousFiguresIfMissing({ force = false } = {}) {
   } catch (err) {
     console.warn('[DB] seedFamousFiguresIfMissing error:', err.message || err);
     return { success: false, seeded: 0, error: err.message || String(err) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Atomic Card-to-Upgrade-Ticket Exchange
+// Recipes:
+//   'rare_10_to_1':  10 RARE   -> +1 Upgrade Ticket
+//   'myth_1_to_10':   1 MYTHIC -> +10 Upgrade Tickets
+// Executes inside a single Postgres transaction (BEGIN/COMMIT/ROLLBACK) with
+// ownership verification, exact rarity verification, idempotency cache, and
+// per-card / per-user concurrency locks.
+// ---------------------------------------------------------------------------
+export const UPGRADE_EXCHANGE_RECIPES = Object.freeze({
+  rare_10_to_1: {
+    id: 'rare_10_to_1',
+    requiredRarity: 'rare',
+    requiredCount: 10,
+    ticketsAwarded: 1
+  },
+  myth_1_to_10: {
+    id: 'myth_1_to_10',
+    requiredRarity: 'myth',
+    requiredCount: 1,
+    ticketsAwarded: 10
+  }
+});
+
+function normalizeCardRarityForExchange(raw) {
+  const r = String(raw || '').trim().toLowerCase();
+  if (r === 'mythic' || r === 'myth') return 'myth';
+  if (r === 'rare') return 'rare';
+  if (r === 'mid') return 'mid';
+  return 'common';
+}
+
+export async function exchangeCardsForUpgradeTickets({
+  userId,
+  recipeId,
+  cardIds,
+  idempotencyKey = null,
+  simulateFailure = false
+} = {}) {
+  const cleanUser = String(userId || '').trim();
+  if (!cleanUser) {
+    return { success: false, status: 400, error: 'Missing userId' };
+  }
+
+  const recipe = UPGRADE_EXCHANGE_RECIPES[String(recipeId || '').trim()];
+  if (!recipe) {
+    return { success: false, status: 400, error: 'Invalid exchange recipe' };
+  }
+
+  const uniqueCardIds = Array.isArray(cardIds)
+    ? [...new Set(cardIds.map(id => String(id || '').trim()).filter(Boolean))]
+    : [];
+
+  if (uniqueCardIds.length !== recipe.requiredCount) {
+    return {
+      success: false,
+      status: 400,
+      error: `Recipe ${recipe.id} requires exactly ${recipe.requiredCount} unique ${recipe.requiredRarity.toUpperCase()} card(s)`
+    };
+  }
+
+  // Idempotency check (prevents duplicate award on retry / double-click)
+  const cleanIdemKey = idempotencyKey ? `${cleanUser}:${String(idempotencyKey).trim()}` : null;
+  if (cleanIdemKey && _exchangeIdempotencyCache.has(cleanIdemKey)) {
+    const cached = _exchangeIdempotencyCache.get(cleanIdemKey);
+    if (cached && cached.result) {
+      return { ...cached.result, idempotentReplay: true };
+    }
+  }
+
+  // Concurrency guard: reject overlapping requests for the same user or same card IDs
+  const conflictingCards = uniqueCardIds.filter(cid => _exchangeCardLocks.has(cid));
+  if (_exchangeUserLocks.has(cleanUser) || conflictingCards.length > 0) {
+    return {
+      success: false,
+      status: 409,
+      error: 'Exchange already in progress for this account or card(s)'
+    };
+  }
+
+  _exchangeUserLocks.add(cleanUser);
+  uniqueCardIds.forEach(cid => _exchangeCardLocks.add(cid));
+
+  try {
+    // --- In-memory fallback transactional path ---
+    if (!sql) {
+      await getUserResources(cleanUser);
+      const userRes = fallbackStore.resources.get(cleanUser);
+      if (!userRes) {
+        return { success: false, status: 404, error: 'User not found' };
+      }
+
+      // Snapshot state for atomic rollback on any failure
+      const matchedCards = [];
+      for (const cid of uniqueCardIds) {
+        const card = fallbackStore.cards.get(cid);
+        if (!card) {
+          return { success: false, status: 404, error: `Card not found: ${cid}` };
+        }
+        if (card.user_id !== cleanUser) {
+          return { success: false, status: 403, error: `Card ownership mismatch: ${cid}` };
+        }
+        const cardRar = normalizeCardRarityForExchange(card.rarity);
+        if (cardRar !== recipe.requiredRarity) {
+          return {
+            success: false,
+            status: 400,
+            error: `Card ${cid} has rarity ${cardRar.toUpperCase()}, expected ${recipe.requiredRarity.toUpperCase()}`
+          };
+        }
+        matchedCards.push(card);
+      }
+
+      // Snapshot deleted cards & settings before mutating
+      const backupCards = matchedCards.map(c => [c.card_id, { ...c }]);
+      const backupSettings = JSON.parse(JSON.stringify(normalizeSettingsObj(userRes.settings_json)));
+
+      try {
+        // Delete cards
+        for (const c of matchedCards) {
+          fallbackStore.cards.delete(c.card_id);
+        }
+
+        // Simulated mid-transaction failure (for atomic rollback verification)
+        if (simulateFailure) {
+          throw new Error('Simulated transaction failure during ticket increment');
+        }
+
+        // Increment upgradeTickets
+        const nextSettings = normalizeSettingsObj(userRes.settings_json);
+        const curUpgrade = normalizeUpgradeStateObj(nextSettings.upgrade);
+        curUpgrade.upgradeTickets += recipe.ticketsAwarded;
+        nextSettings.upgrade = curUpgrade;
+        userRes.settings_json = nextSettings;
+        userRes.updated_at = new Date().toISOString();
+        fallbackStore.resources.set(cleanUser, userRes);
+
+        const refreshedCards = await getUserCards(cleanUser);
+        const result = {
+          success: true,
+          status: 200,
+          recipeId: recipe.id,
+          consumedCardIds: uniqueCardIds,
+          ticketsAwarded: recipe.ticketsAwarded,
+          upgradeTickets: curUpgrade.upgradeTickets,
+          upgrade: curUpgrade,
+          cards: refreshedCards
+        };
+        if (cleanIdemKey) {
+          _exchangeIdempotencyCache.set(cleanIdemKey, { ts: Date.now(), result });
+        }
+        return result;
+      } catch (txErr) {
+        // Atomic rollback
+        for (const [cid, snapshot] of backupCards) {
+          fallbackStore.cards.set(cid, snapshot);
+        }
+        userRes.settings_json = backupSettings;
+        fallbackStore.resources.set(cleanUser, userRes);
+        throw txErr;
+      }
+    }
+
+    // --- Real Neon Postgres single-transaction path ---
+    await ensureTables();
+    await sql`BEGIN`;
+    try {
+      // Lock the user_resources row first to serialize concurrent exchanges
+      const userResRows = getRows(await sql`
+        SELECT user_id, settings_json
+        FROM user_resources
+        WHERE user_id = ${cleanUser}
+        FOR UPDATE;
+      `);
+      if (!userResRows.length) {
+        await sql`ROLLBACK`;
+        return { success: false, status: 404, error: 'User not found' };
+      }
+
+      // Verify ownership and exact rarity with row locks
+      const cardRows = getRows(await sql`
+        SELECT card_id, user_id, rarity
+        FROM user_cards
+        WHERE card_id = ANY(${uniqueCardIds})
+        FOR UPDATE;
+      `);
+
+      if (cardRows.length !== recipe.requiredCount) {
+        await sql`ROLLBACK`;
+        return {
+          success: false,
+          status: 404,
+          error: `Found ${cardRows.length} of ${recipe.requiredCount} required cards`
+        };
+      }
+
+      for (const row of cardRows) {
+        if (row.user_id !== cleanUser) {
+          await sql`ROLLBACK`;
+          return { success: false, status: 403, error: `Card ownership mismatch: ${row.card_id}` };
+        }
+        const rar = normalizeCardRarityForExchange(row.rarity);
+        if (rar !== recipe.requiredRarity) {
+          await sql`ROLLBACK`;
+          return {
+            success: false,
+            status: 400,
+            error: `Card ${row.card_id} has rarity ${rar.toUpperCase()}, expected ${recipe.requiredRarity.toUpperCase()}`
+          };
+        }
+      }
+
+      // Delete exact cards
+      const deletedRows = getRows(await sql`
+        DELETE FROM user_cards
+        WHERE user_id = ${cleanUser} AND card_id = ANY(${uniqueCardIds})
+        RETURNING card_id;
+      `);
+      if (deletedRows.length !== recipe.requiredCount) {
+        await sql`ROLLBACK`;
+        return { success: false, status: 409, error: 'Concurrent modification detected while deleting cards' };
+      }
+
+      if (simulateFailure) {
+        throw new Error('Simulated transaction failure during ticket increment');
+      }
+
+      const curSettings = normalizeSettingsObj(userResRows[0].settings_json);
+      const curUpgrade = normalizeUpgradeStateObj(curSettings.upgrade);
+      curUpgrade.upgradeTickets += recipe.ticketsAwarded;
+      curSettings.upgrade = curUpgrade;
+
+      await sql`
+        UPDATE user_resources
+        SET settings_json = ${JSON.stringify(curSettings)}::jsonb,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE user_id = ${cleanUser};
+      `;
+
+      await sql`COMMIT`;
+
+      const refreshedCards = await getUserCards(cleanUser);
+      const result = {
+        success: true,
+        status: 200,
+        recipeId: recipe.id,
+        consumedCardIds: uniqueCardIds,
+        ticketsAwarded: recipe.ticketsAwarded,
+        upgradeTickets: curUpgrade.upgradeTickets,
+        upgrade: curUpgrade,
+        cards: refreshedCards
+      };
+      if (cleanIdemKey) {
+        _exchangeIdempotencyCache.set(cleanIdemKey, { ts: Date.now(), result });
+      }
+      return result;
+    } catch (txErr) {
+      try { await sql`ROLLBACK`; } catch (_) {}
+      throw txErr;
+    }
+  } catch (err) {
+    return {
+      success: false,
+      status: 500,
+      error: err && err.message ? err.message : 'Exchange transaction failed'
+    };
+  } finally {
+    _exchangeUserLocks.delete(cleanUser);
+    uniqueCardIds.forEach(cid => _exchangeCardLocks.delete(cid));
   }
 }

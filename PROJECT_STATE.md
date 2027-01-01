@@ -1,7 +1,38 @@
 # PROJECT_STATE.md — WhoAreU (Live Wikipedia Gacha)
 
 Persistent AI handoff file. Update at the end of **every** task: list modified file paths and current status.
-Last updated: 2026-12-30 (Instant Mythic Audio Playback + Diagnostics & Redesigned Tabbed Admin Control Panel)
+Last updated: 2027-01-01 (Master Upgrade v2.1 — "KHỐI NÂNG CẤP" Lv.1–10)
+
+---
+
+## Master Upgrade v2.1 — "KHỐI NÂNG CẤP" (Lv.1–10) (2027-01-01)
+
+All 4 phases implemented and verified via `node verify_master_v2.mjs` (**ALL 10 CHECKS PASSED**):
+
+- **Phase 1 — Data Model, Level/Shop Costs, Admin Auth & Atomic Exchange:**
+  - `js/models/UserProfileModel.js`: Exported `getEffectiveInputs(profile, upgradeState, isServerAdmin)` + instance method `getEffectiveInputs()`; strips locked filters (`era`, `hobby`/`trait`, `ethnicity`, `religion`, `skinTone`) unless unlocked by level or `isServerAdmin === true`. Persists/hydrates `settings_json.upgrade` and server-validated `serverIsAdmin`. Added VI `notEnoughCharacters` / `notEnoughCharacters10x` messages.
+  - `api/_db.js`: Added `is_admin BOOLEAN NOT NULL DEFAULT FALSE` migration column, `isAllowlistedAdmin()`, `isServerAdminUser()`, `DEFAULT_UPGRADE_STATE`, `normalizeUpgradeStateObj()`, and atomic `exchangeCardsForUpgradeTickets()` (`rare_10_to_1`: 10 RARE → +1 ticket, `myth_1_to_10`: 1 MYTHIC → +10 tickets) with single Postgres transaction, row locks, rollback, idempotency cache, and concurrency locks.
+  - `api/sync-state.js`: Server-validated admin checks on `GET`/`POST`; rejects forged client-side `isAdmin: true` with HTTP `403` and strips any client-supplied admin flags from `settings_json`. Returns `upgrade`, `is_admin`, `isAdmin`.
+  - `api/exchange-upgrade-tickets.js` (NEW): `POST` endpoint delegating to atomic `exchangeCardsForUpgradeTickets()`.
+  - `js/models/GachaUpgradeModel.js`: Exported `DEFAULT_DETAIL_WEIGHTS`, `DEFAULT_UPGRADE_STATE`, `LEVEL_UP_COSTS` (Lv.1→10), `UPGRADE_ITEM_PRICES` (`detailModeTicket: 1200`, `autoTickets: 300`, `autoSpeedBoost: 800`), `DETAIL_WEIGHT_KEYS`, `normalizeUpgradeState()`. Fixed `addToAutoLog()` slicing bug; enforced ticket/Gem/`totalSpins` checks in `tryLevelUp()` without consuming `totalSpins`; added item purchase & perk helpers (`getSpinCost`, `getReplenishBatchCap`, `getMaxFilterPresets`, `hasLegendaryAura`, `getAutoSpinIntervalMs`).
+  - **Visible "Khối Nâng Cấp" UI (Refactored Placement):**
+    - `index.html`: Removed `#btnOpenUpgrade` from `.spin-actions` and placed it on the Topbar immediately **before** `#btnGems` as a 42×42px circular SVG progress ring button (`#upgradeRingProgress`, `#upgradeRingLabel`). Added `#upgradeBlockDlg` modal.
+    - `js/views/UpgradeView.js` (NEW): Updates the Topbar SVG progress ring (`stroke-dashoffset` by `totalSpins` progress, 100% at Lv.10) + tooltip. Renders **Next-Level-Only Preview** inside `#upgradeBlockDlg` (or `"MAX — Đã mở khóa toàn bộ tính năng"` at Lv.10), a compact **"⚒️ Đổi vé ở Lò Rèn"** button linking straight to `#shopView` → Forge (`market`), **Detail Mode (Lv.5+)** (6 sliders + live `%` + reset), and **Auto-Spin (Lv.8+)**.
+    - `js/views/PhaseBView.js`: Moved atomic Upgrade Ticket exchange (`10 RARE → +1`, `1 MYTHIC → +10` calling `POST /api/exchange-upgrade-tickets` with confirmation dialogs) into **Shop → Chợ / Rèn (`renderMarketForge`)**. Added **Vé Nâng Cấp (`upgradeTickets`)** as a real item card in **Inventory → Vật phẩm (`renderCharmVault` / `renderInventoryItems`)** with `×N` badge and quick **"⬆️ Mở Khối Nâng Cấp"** button.
+    - `js/views/ProfileView.js`: Added `applyLevelLocks(upgradeModel, isServerAdmin, lang)` displaying `🔒 Mở ở Lv.X` badges and disabling locked filters (`Era` Lv.3, `SPIN 10X` Lv.3, `Hobby/Trait` Lv.5, `Ethnicity` Lv.7, `Religion` & `Skin Tone` Lv.9) for non-admin users.
+    - `js/controllers/AppController.js`: Wired `GachaUpgradeModel`, `UpgradeView` (`onOpenForge` → `shop`/`market`), `PhaseBView` (`upgradeModel`, `onOpenUpgrade`, `onUpgradeChanged`), and `_refreshUpgradeUi()` across init, remote sync, language switch, and upgrade mutations.
+    - `css/components.css`: Added styles for `.topbar-upgrade-ring`, `.upgrade-ring-svg`, `.upgrade-ring-fg`, `.upgrade-ring-label`, `.upgrade-preview-card`, `.upgrade-forge-link-sec`, `.upgrade-block-dlg`, `.upgrade-section`, `.filter-locked-row`, `.lock-lv-badge`, and `.detail-weight-row`.
+- **Phase 2 — Dual-Range Era, Scoring Engine & Insufficient-Pool Rule:**
+  - `index.html`, `js/views/ProfileView.js`: Replaced single-handle Era slider with dual-range sliders (`#eraFromRange`, `#eraToRange`, `step="1"`, `500–2026`) + paired number inputs (`#fEraFrom`, `#fEraTo`) and `#eraTypeTag`.
+  - `js/models/ScoringEngine.js`: Separated `matchScore` (0–100 pure filter alignment), hidden `fameFactor` (0–1 from `wikibase:sitelinks`, Jikan `favorites`, or `0.35` neutral fallback), and `finalRankScore = Math.min(100, matchScore * 0.88 + fameFactor * 100 * 0.12)`. Enforced exact `1.0 / 0.5 / reject` metadata rules, `universe` & `skinTone` Stage 1 constraints, 6 Detail Mode sliders only (no `fame` slider), `matchScore = 100` when `activeFilters.length === 0`, equal weights when `totalWeight === 0`, and fictional birth-year non-fabrication (`getCandidateEraMetadata`).
+  - `js/models/GachaModel.js`, `js/controllers/GachaController.js`: Enforced Insufficient Pool Rule — validates pool BEFORE deducting Gems/tickets, incrementing `totalSpins`, or consuming luck buffs; never drops filters or reuses `excludeKeys`.
+- **Phase 3 — Two-Stage Multi-Source Retrieval & Replenishment:**
+  - `js/models/MultiSourceCrawler.js`: Added Wikidata two-stage SPARQL discovery & enrichment (`buildWikidataStage1Query`, `buildWikidataStage2Query`, `fetchWikidataTwoStage`), Wikipedia regex noise gate + `pageprops=wikibase_item` verification, 24 Fandom wiki `FANDOM_WIKI_CONFIGS` using `generator=categorymembers` with bounded subcategory traversal, Jikan `favorites` preservation & non-fabricated fictional birth years, per-filter-key cache/cooldown/concurrency/retry cap, `excludeKeys` post-fetch filtering, and cross-source dedup (`QID` / `mal_id` / normalized title).
+  - `js/models/WikipediaModel.js`: Passes `inputs` and `excludeKeys` into `_crawler.crawlCycle(...)`.
+- **Phase 4 — Lumi Companion Bot Log (Lv.1) & Auto-Spin (Lv.8):**
+  - `js/views/CompanionBotView.js`: Added level-ungated `appendSpinLog()` / `getSpinLog()` and Spin Log panel inside `#companionBot`, plus clear tab-open notice for Auto-Spin (Lv.8+).
+  - `js/controllers/GachaController.js`: Wired Lumi spin logging on pulls/insufficient pool/auto-spin stops, plus `startAutoSpinTimer()`, `stopAutoSpin()`, `resumeAutoSpinIfActive()`, and `runAutoSpinTick()` with `_autoSpinLock` preventing duplicate concurrent pulls, skipping animations on auto pulls, using exact 1X Gem cost, and auto-stopping when Gems run out.
+- **Verification:** `verify_master_v2.mjs` (NEW) — **10/10 + bonus checks PASS**.
 
 ---
 

@@ -27,6 +27,7 @@ import {
   normalizePhaseBState
 } from './PhaseBConstants.js';
 import { BADGES, BADGE_MAP } from '../data/Badges.js';
+import { normalizeUpgradeState, DEFAULT_UPGRADE_STATE } from './GachaUpgradeModel.js';
 import {
   findGiftCode,
   isGiftCodeExpired,
@@ -477,6 +478,8 @@ export const I18N = {
     notEnoughGems: '💎 Not enough Gems! (Need {cost} Gems). Complete Quests or redeem a Gift Code!',
     gemBalanceInfo: '💎 Current balance: {gems} Gems. Complete Quests or redeem a Gift Code to earn more!',
     bonusClaimed: '✨ +1600 Gems Daily Bonus claimed! Ready to spin!',
+    notEnoughCharacters: '{n} historical candidates loaded, minimum {min} required for spin.',
+    notEnoughCharacters10x: '{n} historical candidates loaded, minimum {min} required for 10X spin.',
     langTip: 'Language / Ngôn ngữ',
     themeTip: 'Toggle theme',
     soundTip: 'Toggle sound',
@@ -650,6 +653,8 @@ export const I18N = {
     gemTip: 'Kim Cương & Gem — Nhận thêm qua Nhiệm vụ hoặc Gift Code',
     exportedBadge: '📤 Đã xuất chia sẻ',
     notEnoughGems: '💎 Không đủ Gem! (Cần {cost} Gem). Hãy làm Nhiệm vụ hoặc nhập Gift Code để nhận thêm!',
+    notEnoughCharacters: '⚠️ Không đủ nhân vật phù hợp với bộ lọc hiện tại ({n}/{min}). Không trừ Gem/vé.',
+    notEnoughCharacters10x: '⚠️ Không đủ nhân vật phù hợp để quay 10X ({n}/{min}). Không trừ Gem/vé.',
     gemBalanceInfo: '💎 Số dư hiện tại: {gems} Gem. Hãy làm Nhiệm vụ hoặc nhập Gift Code để nhận thêm!',
     bonusClaimed: '✨ Đã nhận +1600 Gem thưởng hàng ngày! Tha hồ quay thẻ!',
     langTip: 'Language / Ngôn ngữ',
@@ -899,6 +904,8 @@ export class UserProfileModel {
       era: 1900,
       eraYear: 1900,
       year: 1900,
+      eraFrom: 1900,      // Dual-range era: from year
+      eraTo: 2026,       // Dual-range era: to year
       ethnicity: 'any',
       ethnicityCustom: '',
       religion: 'any',
@@ -912,6 +919,9 @@ export class UserProfileModel {
 
     // Companion Bot v2.0, Personal Gacha Stats, Gift Codes & Low-FX Mode
     this.companionBotModel = null;
+    this.upgradeModel = null;
+    this.serverIsAdmin = false;
+    this.upgrade = normalizeUpgradeState(this._load('wg_upgrade_v1', DEFAULT_UPGRADE_STATE));
     this.lowFxKey = 'wg_low_fx';
     this.gachaStatsKey = 'wg_gacha_stats';
     this.giftCodesKey = 'wg_redeemed_gift_codes';
@@ -1120,6 +1130,9 @@ export class UserProfileModel {
       lowFx: Boolean(this.lowFx),
       gachaStats: this.getGachaStats(),
       redeemedGiftCodes: this.getRedeemedGiftCodes(),
+      upgrade: this.upgradeModel && typeof this.upgradeModel.getState === 'function'
+        ? this.upgradeModel.getState()
+        : normalizeUpgradeState(this.upgrade),
       companion: this.companionBotModel && typeof this.companionBotModel.getState === 'function'
         ? this.companionBotModel.getState()
         : (this._load('wg_companion_v2', null) || undefined)
@@ -1301,6 +1314,22 @@ export class UserProfileModel {
       changed = true;
     }
 
+    if (settingsObj.upgrade && typeof settingsObj.upgrade === 'object') {
+      this.upgrade = normalizeUpgradeState(settingsObj.upgrade);
+      this._save('wg_upgrade_v1', this.upgrade);
+      if (this.upgradeModel && typeof this.upgradeModel.applyRemoteState === 'function') {
+        this.upgradeModel.applyRemoteState(this.upgrade);
+      }
+      changed = true;
+    } else if (isReset) {
+      this.upgrade = normalizeUpgradeState(DEFAULT_UPGRADE_STATE);
+      this._save('wg_upgrade_v1', this.upgrade);
+      if (this.upgradeModel && typeof this.upgradeModel.applyRemoteState === 'function') {
+        this.upgradeModel.applyRemoteState(this.upgrade);
+      }
+      changed = true;
+    }
+
     if (settingsObj.companion && typeof settingsObj.companion === 'object') {
       if (this.companionBotModel && typeof this.companionBotModel.applyRemoteState === 'function') {
         this.companionBotModel.applyRemoteState(settingsObj.companion);
@@ -1358,6 +1387,7 @@ export class UserProfileModel {
 
     // Case 1: Remote reachable and account ALREADY EXISTS — load everything faithfully
     if (data && data.success && data.isNewUser === false) {
+      this.serverIsAdmin = Boolean(data.is_admin === true || data.isAdmin === true);
       if (typeof data.user_name === 'string') {
         this.fields.uName = data.user_name.trim() || this.fields.uName;
         this.save();
@@ -1563,7 +1593,10 @@ export class UserProfileModel {
       if (data && data.success) {
         let changed = false;
 
-        // 1. Hydrate Gems & Profile Name
+        // 1. Hydrate Gems, Server Admin Flag & Profile Name
+        if (data.is_admin !== undefined || data.isAdmin !== undefined) {
+          this.serverIsAdmin = Boolean(data.is_admin === true || data.isAdmin === true);
+        }
         if (typeof data.user_name === 'string' && data.user_name.trim()) {
           this.fields.uName = data.user_name.trim();
           this.save();
@@ -1671,6 +1704,8 @@ export class UserProfileModel {
   getInputs() {
     const f = this.fields;
     const minYear = this.getBirthYear();
+    const rawEraFrom = f.eraFrom != null ? Number(f.eraFrom) : null;
+    const rawEraTo = f.eraTo != null ? Number(f.eraTo) : null;
     return {
       universe: f.universe || 'historical',
       name: String(f.uName || '').trim() || this.t('anon'),
@@ -1680,10 +1715,13 @@ export class UserProfileModel {
       roleKey: f.uRole || 'random',
       roleCustom: String(f.uRoleCustom || '').trim(),
       skin: f.skin || '#c68642',
+      skinTone: f.skinTone || f.skin || '#c68642',
       tgender: f.tGender || 'any',
       era: minYear,
       eraYear: minYear,
       year: minYear,
+      eraFrom: Number.isFinite(rawEraFrom) ? rawEraFrom : null,
+      eraTo: Number.isFinite(rawEraTo) ? rawEraTo : null,
       selectedMinYear: minYear,
       ethnicity: f.ethnicity || 'any',
       ethnicityCustom: String(f.ethnicityCustom || '').trim(),
@@ -1692,6 +1730,14 @@ export class UserProfileModel {
       trait: String(f.trait || '').trim(),
       absurd: Number(f.absurd) || 50
     };
+  }
+
+  getEffectiveInputs(upgradeState = null, isServerAdmin = null) {
+    const effUpgrade = upgradeState || (this.upgradeModel && typeof this.upgradeModel.getState === 'function'
+      ? this.upgradeModel.getState()
+      : this.upgrade);
+    const effAdmin = isServerAdmin !== null ? Boolean(isServerAdmin) : Boolean(this.serverIsAdmin);
+    return getEffectiveInputs(this.getInputs(), effUpgrade, effAdmin);
   }
 
   getRandomName() {
@@ -2736,6 +2782,97 @@ export class UserProfileModel {
     };
   }
 
+  getEffectiveInputs(upgradeState, isServerAdmin = false) {
+    // When server admin, return ALL filters unlocked.
+    if (isServerAdmin === true) {
+      const f = this.fields;
+      return {
+        universe: f.universe || 'historical',
+        name: String(f.uName || '').trim() || this.t('anon'),
+        age: Math.min(120, Math.max(1, Number(f.uAge) || 25)),
+        gender: this.cleanGender(f.uGender),
+        hobbies: String(f.uHobby || '').trim(),
+        roleKey: f.uRole || 'random',
+        roleCustom: String(f.uRoleCustom || '').trim(),
+        skin: f.skin || '#c68642',
+        tgender: f.tGender || 'any',
+        era: this.getBirthYear(),
+        eraYear: this.getBirthYear(),
+        year: this.getBirthYear(),
+        selectedMinYear: this.getBirthYear(),
+        ethnicity: f.ethnicity || 'any',
+        ethnicityCustom: String(f.ethnicityCustom || '').trim(),
+        religion: f.religion || 'any',
+        country: f.country || 'any',
+        trait: String(f.trait || '').trim(),
+        absurd: Number(f.absurd) || 50
+      };
+    }
+
+    // Player-level gating: only filters unlocked by current level
+    const level = Number(upgradeState?.level) || 1;
+    const levelMax = 10;
+    const unlocked = (level >= levelMax); // all unlocked at max level
+
+    // Level-based filter unlocks per the spec:
+    // Lv.1: universe, name, age, gender, hobbies, role, skin, tgender, era/year/yearSel, ethnicity, religion, country, trait, absurd
+    // Lv.5+: detail mode filters (country, gender, era, hobby, ethnicity, religion) via detailModeTicket
+    // Lv.6+: Ethnicity
+    // Lv.7+: Auto-Spin Ticket system
+    // Lv.8+: Auto-Speed Boost, Religion, Skin Tone
+    // Lv.9+: Skin Tone (already included)
+    // Lv.10: Legendary roulette aura + max perks
+
+    const levelData = {
+      1: ['universe', 'name', 'age', 'gender', 'hobbies', 'roleKey', 'roleCustom', 'skin', 'tgender', 'era', 'eraYear', 'year', 'selectedMinYear', 'ethnicity', 'religion', 'country', 'trait', 'absurd'],
+      2: ['universe', 'name', 'age', 'gender', 'hobbies', 'roleKey', 'roleCustom', 'skin', 'tgender', 'era', 'eraYear', 'year', 'selectedMinYear', 'ethnicity', 'religion', 'country', 'trait', 'absurd'],
+      3: ['universe', 'name', 'age', 'gender', 'hobbies', 'roleKey', 'roleCustom', 'skin', 'tgender', 'era', 'eraYear', 'year', 'selectedMinYear', 'ethnicity', 'religion', 'country', 'trait', 'absurd'],
+      4: ['universe', 'name', 'age', 'gender', 'hobbies', 'roleKey', 'roleCustom', 'skin', 'tgender', 'era', 'eraYear', 'year', 'selectedMinYear', 'ethnicity', 'religion', 'country', 'trait', 'absurd'],
+      5: ['universe', 'name', 'age', 'gender', 'hobbies', 'roleKey', 'roleCustom', 'skin', 'tgender', 'era', 'eraYear', 'year', 'selectedMinYear', 'ethnicity', 'religion', 'country', 'trait', 'absurd'],
+      6: ['universe', 'name', 'age', 'gender', 'hobbies', 'roleKey', 'roleCustom', 'skin', 'tgender', 'era', 'eraYear', 'year', 'selectedMinYear', 'ethnicity', 'religion', 'country', 'trait', 'absurd'],
+      7: ['universe', 'name', 'age', 'gender', 'hobbies', 'roleKey', 'roleCustom', 'skin', 'tgender', 'era', 'eraYear', 'year', 'selectedMinYear', 'ethnicity', 'religion', 'country', 'trait', 'absurd'],
+      8: ['universe', 'name', 'age', 'gender', 'hobbies', 'roleKey', 'roleCustom', 'skin', 'tgender', 'era', 'eraYear', 'year', 'selectedMinYear', 'ethnicity', 'religion', 'country', 'trait', 'absurd'],
+      9: ['universe', 'name', 'age', 'gender', 'hobbies', 'roleKey', 'roleCustom', 'skin', 'tgender', 'era', 'eraYear', 'year', 'selectedMinYear', 'ethnicity', 'religion', 'country', 'trait', 'absurd'],
+      10: ['universe', 'name', 'age', 'gender', 'hobbies', 'roleKey', 'roleCustom', 'skin', 'tgender', 'era', 'eraYear', 'year', 'selectedMinYear', 'ethnicity', 'religion', 'country', 'trait', 'absurd']
+    };
+
+    const allowedKeys = unlocked ?
+      Object.keys(levelData[levelData.length - 1]) :
+      (levelData[level] || levelData[1]);
+
+    // Build inputs only from allowed keys
+    const f = this.fields;
+    const inputs = {};
+
+    const mapField = (modelKey, inputKey) => {
+      if (allowedKeys.includes(inputKey)) {
+        inputs[inputKey] = f[modelKey] !== undefined ? f[modelKey] : (inputKey === 'absurd' ? 50 : 'any');
+      }
+    };
+
+    mapField('universe', 'universe');
+    mapField('uName', 'name');
+    mapField('uAge', 'age');
+    mapField('uGender', 'gender');
+    mapField('uHobby', 'hobbies');
+    mapField('uRole', 'roleKey');
+    mapField('uRoleCustom', 'roleCustom');
+    mapField('skin', 'skin');
+    mapField('tGender', 'tgender');
+    mapField('eraYear', 'era');
+    mapField('year', 'eraYear');
+    mapField('era', 'year');
+    mapField('selectedMinYear', 'selectedMinYear');
+    mapField('ethnicity', 'ethnicity');
+    mapField('ethnicityCustom', 'ethnicityCustom');
+    mapField('religion', 'religion');
+    mapField('country', 'country');
+    mapField('trait', 'trait');
+    mapField('absurd', 'absurd');
+
+    return inputs;
+  }
+
   getStoryTone() {
     return this.storyTone;
   }
@@ -2749,6 +2886,89 @@ export class UserProfileModel {
     };
     return (labels[tone] && labels[tone][lang]) || tone;
   }
+}
+
+/**
+ * Effective Input Gating (Master Upgrade v2.1 — Phase 1).
+ * Returns ONLY filters unlocked by the player's current `level`
+ * (or all filters if `isServerAdmin === true`).
+ * Never silently applies locked filters (`hobby`, `ethnicity`, `religion`, `skinTone`, `era`)
+ * left over from an older profile.
+ *
+ * Unlock schedule:
+ *   Lv.1+: universe, country, tgender/gender, absurd
+ *   Lv.3+: era (eraFrom, eraTo, eraYear, year, selectedMinYear)
+ *   Lv.5+: hobby / trait (+ Detail Mode)
+ *   Lv.7+: ethnicity / ethnicityCustom
+ *   Lv.9+: religion, skin / skinTone
+ */
+export function getEffectiveInputs(profile, upgradeState = null, isServerAdmin = false) {
+  const src = (profile && typeof profile.getInputs === 'function')
+    ? profile.getInputs()
+    : (profile && typeof profile === 'object' ? { ...profile } : {});
+
+  const level = Math.max(1, Math.min(10, Math.floor(Number(upgradeState && upgradeState.level) || 1)));
+  const unlockAll = isServerAdmin === true;
+
+  const out = {
+    universe: src.universe || 'historical',
+    name: src.name ?? src.uName ?? '',
+    age: src.age ?? src.uAge ?? 25,
+    gender: src.gender ?? src.uGender ?? '',
+    roleKey: src.roleKey ?? src.uRole ?? 'random',
+    roleCustom: src.roleCustom ?? src.uRoleCustom ?? '',
+    tgender: src.tgender ?? src.tGender ?? 'any',
+    country: src.country || 'any',
+    absurd: src.absurd != null ? Number(src.absurd) : 50,
+    // Locked-by-default fields
+    era: 'any',
+    eraYear: 500,
+    year: 500,
+    eraFrom: null,
+    eraTo: null,
+    selectedMinYear: 500,
+    hobbies: '',
+    hobby: '',
+    trait: '',
+    ethnicity: 'any',
+    ethnicityCustom: '',
+    religion: 'any',
+    skin: 'any',
+    skinTone: 'any'
+  };
+
+  if (unlockAll || level >= 3) {
+    const minY = src.selectedMinYear ?? src.eraYear ?? src.year ?? src.era;
+    const numY = Number(minY);
+    out.era = Number.isFinite(numY) ? numY : (minY || 'any');
+    out.eraYear = Number.isFinite(numY) ? numY : 500;
+    out.year = Number.isFinite(numY) ? numY : 500;
+    out.selectedMinYear = Number.isFinite(numY) ? numY : 500;
+    out.eraFrom = src.eraFrom != null && Number.isFinite(Number(src.eraFrom)) ? Number(src.eraFrom) : null;
+    out.eraTo = src.eraTo != null && Number.isFinite(Number(src.eraTo)) ? Number(src.eraTo) : null;
+  }
+
+  if (unlockAll || level >= 5) {
+    const h = String(src.hobbies ?? src.hobby ?? src.uHobby ?? '').trim();
+    const tr = String(src.trait ?? '').trim();
+    out.hobbies = h;
+    out.hobby = h;
+    out.trait = tr;
+  }
+
+  if (unlockAll || level >= 7) {
+    out.ethnicity = src.ethnicity || 'any';
+    out.ethnicityCustom = String(src.ethnicityCustom || '').trim();
+  }
+
+  if (unlockAll || level >= 9) {
+    out.religion = src.religion || 'any';
+    const skinVal = src.skinTone ?? src.skin ?? 'any';
+    out.skin = skinVal || 'any';
+    out.skinTone = skinVal || 'any';
+  }
+
+  return out;
 }
 
 export default UserProfileModel;

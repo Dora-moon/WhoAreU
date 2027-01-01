@@ -23,6 +23,8 @@ import { PhaseBView } from '../views/PhaseBView.js';
 import { CompanionBotModel } from '../models/CompanionBotModel.js';
 import { ClashModel } from '../models/ClashModel.js';
 import { CompanionBotView } from '../views/CompanionBotView.js';
+import { GachaUpgradeModel } from '../models/GachaUpgradeModel.js';
+import { UpgradeView } from '../views/UpgradeView.js';
 
 import { GachaController } from './GachaController.js';
 import { StoryController } from './StoryController.js';
@@ -59,6 +61,8 @@ export class AppController {
       storyModel: this.storyModel,
       userProfileModel: this.userProfileModel
     });
+    this.upgradeModel = new GachaUpgradeModel();
+    this.userProfileModel.upgradeModel = this.upgradeModel;
 
     // Admin Control Panel UI state
     this._adminActiveTab = 'pool';
@@ -159,6 +163,11 @@ export class AppController {
       storyView: this.storyView
     });
     this.phaseBView.companionBotView = this.companionBotView;
+    this.phaseBView.upgradeModel = this.upgradeModel;
+    this.phaseBView.onOpenUpgrade = () => {
+      if (this.upgradeView) this.upgradeView.open();
+    };
+    this.phaseBView.onUpgradeChanged = () => this._refreshUpgradeUi();
     this.phaseBView.onNavigateTab = tab => this.switchTab(tab);
     this.phaseBView.onRenderInventory = () => {
       this.cardView.renderInventoryGrid(
@@ -181,6 +190,41 @@ export class AppController {
     this.gachaController.onOpenShop = () => this.switchTab('shop');
     this.gachaController.onPhaseBUiUpdate = () => this.phaseBView.refreshAllBadges();
     this.storyController.onPhaseBUiUpdate = () => this.phaseBView.refreshAllBadges();
+
+    this.upgradeView = new UpgradeView({
+      userProfileModel: this.userProfileModel,
+      upgradeModel: this.upgradeModel,
+      inventoryModel: this.inventoryModel,
+      gachaController: this.gachaController,
+      cardView: this.cardView,
+      audioView: this.audioView,
+      onUpgradeChanged: () => this._refreshUpgradeUi(),
+      onOpenForge: () => {
+        this.switchTab('shop');
+        if (this.phaseBView) this.phaseBView.switchShopTab('market');
+      }
+    });
+  }
+
+  _refreshUpgradeUi() {
+    if (this.upgradeView) this.upgradeView.updateTriggerButton();
+    if (this.profileView && typeof this.profileView.applyLevelLocks === 'function') {
+      this.profileView.applyLevelLocks(
+        this.upgradeModel,
+        Boolean(this.userProfileModel && this.userProfileModel.serverIsAdmin),
+        this.userProfileModel ? this.userProfileModel.lang : 'vi'
+      );
+    }
+    if (this.phaseBView) {
+      this.phaseBView.refreshAllBadges();
+      if (this.activeTab === 'archive' && this.phaseBView._activeArchiveTab === 'items') {
+        this.phaseBView.renderInventoryItems();
+      }
+      if (this.activeTab === 'shop' && this.phaseBView._activeShopTab === 'market') {
+        this.phaseBView.renderMarketForge();
+      }
+    }
+    if (this.cardView) this.cardView.updateGemsBadge(this.userProfileModel.getGems());
   }
 
   bootstrap() {
@@ -203,6 +247,7 @@ export class AppController {
       safeRun('bgmPlayerView', () => { if (this.bgmPlayerView) this.bgmPlayerView.init(); });
       safeRun('phaseBView', () => { if (this.phaseBView) this.phaseBView.init(); });
       safeRun('companionBotView', () => { if (this.companionBotView) this.companionBotView.init(); });
+      safeRun('upgradeView', () => { if (this.upgradeView) this.upgradeView.init(); });
       safeRun('initSpaNavigation', () => this.initSpaNavigation());
       safeRun('initHubMenuAndAccordions', () => this.initHubMenuAndAccordions());
       safeRun('initGiftCodeModal', () => this.initGiftCodeModal());
@@ -220,6 +265,7 @@ export class AppController {
         this.cardView.updateGemsBadge(this.userProfileModel.getGems());
         this.cardView.updateInventoryBadge(this.inventoryModel.getCount());
         this.rouletteView.setStatus(this.userProfileModel.t('st_idle'), false);
+        this._refreshUpgradeUi();
       });
 
       // Listen for Admin Mode unlock event
@@ -287,6 +333,7 @@ export class AppController {
       if (this.phaseBView) {
         this.phaseBView.refreshAllBadges();
       }
+      this._refreshUpgradeUi();
 
       if (this.cardView.invDlg && this.cardView.invDlg.open) {
         this.cardView.renderInventoryGrid(
@@ -1376,6 +1423,7 @@ export class AppController {
     this.profileView.updateAbsurdDisplay(this.userProfileModel.fields.absurd, this.userProfileModel);
     this.profileView.updateHeaderProfile(this.userProfileModel.fields.uName);
     this.profileView.updateLocks(this.userProfileModel.locks, this.userProfileModel);
+    this._refreshUpgradeUi();
     this.gachaController.renderInitialPity();
 
     if (!this.gachaController.isBusy) {

@@ -50,8 +50,20 @@ export class PhaseBView {
     this.onNavigateTab = null;
     this.onRenderInventory = null;
     this.onRenderHistory = null;
+    this.onOpenUpgrade = null;
+    this.onUpgradeChanged = null;
+    this.upgradeModel = null;
     this.companionBotView = null;
+    this._exchangingUpgradeTicket = false;
     this._bound = false;
+  }
+
+  _getUpgradeTicketsCount() {
+    if (this.upgradeModel && typeof this.upgradeModel.getUpgradeTickets === 'function') {
+      return Math.max(0, Math.floor(Number(this.upgradeModel.getUpgradeTickets()) || 0));
+    }
+    const raw = this.userProfileModel && this.userProfileModel.upgrade;
+    return Math.max(0, Math.floor(Number(raw && raw.upgradeTickets) || 0));
   }
 
   init() {
@@ -259,6 +271,7 @@ export class PhaseBView {
     if (summaryBar && pm) {
       summaryBar.replaceChildren();
       [
+        `🎫 ${isVi ? 'Vé Nâng Cấp' : 'Upgrade Tickets'}: ${this._getUpgradeTicketsCount()}`,
         `🎟️ ${isVi ? 'Vé Quay X10' : '10X Tickets'}: ${pm.getTicketsX10()}`,
         `🧪 ${isVi ? 'Bình Hồi Tim' : 'Heart Potions'}: ${pm.getHeartPotions()}`,
         `🧿 ${isVi ? 'Tổng Bùa' : 'Total Charms'}: ${pm.getTotalOwnedCharms()}`,
@@ -585,6 +598,47 @@ export class PhaseBView {
     }
 
     grid.replaceChildren();
+
+    // Real Upgrade Ticket item card inside Inventory -> Vật phẩm (Items)
+    const upTickets = this._getUpgradeTicketsCount();
+    const upCard = document.createElement('div');
+    upCard.className = 'pb-card charm-vault-card upgrade-ticket-vault-card' + (upTickets > 0 ? ' is-featured' : ' is-empty');
+    upCard.dataset.itemId = 'upgrade_tickets';
+    const upHead = document.createElement('div');
+    upHead.className = 'pb-card-head';
+    const upIco = document.createElement('span');
+    upIco.className = 'pb-card-ico';
+    upIco.textContent = '🎫';
+    const upWrap = document.createElement('div');
+    const upTitle = document.createElement('div');
+    upTitle.className = 'pb-card-title';
+    upTitle.textContent = isVi ? 'Vé Nâng Cấp' : 'Upgrade Tickets';
+    const upDesc = document.createElement('div');
+    upDesc.className = 'pb-card-desc';
+    upDesc.textContent = isVi
+      ? 'Dùng để nâng cấp cấp độ vòng quay (Lv.1–10)'
+      : 'Used to upgrade roulette level (Lv.1–10)';
+    upWrap.append(upTitle, upDesc);
+    upHead.append(upIco, upWrap);
+
+    const upFoot = document.createElement('div');
+    upFoot.className = 'pb-card-foot';
+    const upCountPill = document.createElement('span');
+    upCountPill.className = 'pb-stat-pill charm-count-pill';
+    upCountPill.id = 'invUpgradeTicketCount';
+    upCountPill.textContent = `×${upTickets}`;
+    const btnOpenUp = document.createElement('button');
+    btnOpenUp.type = 'button';
+    btnOpenUp.className = 'btn pb-buy-btn';
+    btnOpenUp.id = 'btnInvOpenUpgradeBlock';
+    btnOpenUp.textContent = isVi ? '⬆️ Mở Khối Nâng Cấp' : '⬆️ Open Upgrade Block';
+    btnOpenUp.onclick = () => {
+      if (typeof this.onOpenUpgrade === 'function') this.onOpenUpgrade();
+    };
+    upFoot.append(upCountPill, btnOpenUp);
+    upCard.append(upHead, upFoot);
+    grid.appendChild(upCard);
+
     ['charm_basic', 'charm_advanced', 'charm_x2'].forEach(id => {
       const item = SHOP_ITEMS[id];
       if (!item) return;
@@ -1269,8 +1323,59 @@ export class PhaseBView {
 
     const wallet = document.createElement('div');
     wallet.className = 'pb-summary-bar';
-    wallet.innerHTML = `<span class="pb-stat-pill">💎 ${pm.getGems().toLocaleString('en-US')}</span><span class="pb-stat-pill">✨ ${dust} Fate Dust</span><span class="pb-stat-pill">🃏 ${items.length} ${isVi ? 'thẻ' : 'cards'}</span>`;
+    wallet.innerHTML = `<span class="pb-stat-pill">💎 ${pm.getGems().toLocaleString('en-US')}</span><span class="pb-stat-pill">🎫 ${this._getUpgradeTicketsCount()} ${isVi ? 'Vé Nâng Cấp' : 'Upgrade Tickets'}</span><span class="pb-stat-pill">✨ ${dust} Fate Dust</span><span class="pb-stat-pill">🃏 ${items.length} ${isVi ? 'thẻ' : 'cards'}</span>`;
     container.appendChild(wallet);
+
+    // Section 0: Atomic Upgrade Ticket Exchange (moved from #upgradeBlockDlg into Forge)
+    const hUpEx = document.createElement('h3');
+    hUpEx.className = 'market-section-title';
+    hUpEx.textContent = isVi ? '🎫 Đổi Thẻ Lấy Vé Nâng Cấp (Atomic Exchange)' : '🎫 Exchange Cards for Upgrade Tickets';
+    container.appendChild(hUpEx);
+
+    const upExGrid = document.createElement('div');
+    upExGrid.className = 'market-grid';
+    const rareCards = this._getExactRarityCards(items, 'rare');
+    const mythCards = this._getExactRarityCards(items, 'myth');
+
+    [
+      {
+        id: 'rare_10_to_1',
+        rarity: 'rare',
+        count: 10,
+        tickets: 1,
+        have: rareCards.length,
+        titleVi: '10 RARE → +1 Vé Nâng Cấp',
+        titleEn: '10 RARE → +1 Upgrade Ticket',
+        descVi: 'Đổi nguyên tử 10 thẻ RARE lấy 1 Vé Nâng Cấp.',
+        descEn: 'Atomically exchange 10 RARE cards for 1 Upgrade Ticket.'
+      },
+      {
+        id: 'myth_1_to_10',
+        rarity: 'myth',
+        count: 1,
+        tickets: 10,
+        have: mythCards.length,
+        titleVi: '1 MYTHIC → +10 Vé Nâng Cấp',
+        titleEn: '1 MYTHIC → +10 Upgrade Tickets',
+        descVi: 'Đổi nguyên tử 1 thẻ MYTHIC lấy 10 Vé Nâng Cấp.',
+        descEn: 'Atomically exchange 1 MYTHIC card for 10 Upgrade Tickets.'
+      }
+    ].forEach(rec => {
+      const card = document.createElement('div');
+      card.className = 'market-card';
+      const canEx = rec.have >= rec.count && !this._exchangingUpgradeTicket;
+      card.innerHTML = `<strong>🎫 ${isVi ? rec.titleVi : rec.titleEn}</strong><div class="pb-card-desc">${isVi ? rec.descVi : rec.descEn}</div><div class="mono" style="font-size:0.72rem">${rec.have}/${rec.count} ${rec.rarity.toUpperCase()}</div>`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = canEx ? 'btn sm' : 'btn ghost sm';
+      btn.id = rec.id === 'rare_10_to_1' ? 'btnForgeExchangeRare' : 'btnForgeExchangeMyth';
+      btn.disabled = !canEx;
+      btn.textContent = isVi ? '⚒️ Đổi vé ngay' : '⚒️ Exchange Now';
+      btn.onclick = () => this._handleUpgradeTicketExchange(rec.id, rec.rarity, rec.count, rec.tickets);
+      card.appendChild(btn);
+      upExGrid.appendChild(card);
+    });
+    container.appendChild(upExGrid);
 
     // Section 1: Trade / Forge Recipes
     const hForge = document.createElement('h3');
@@ -1371,6 +1476,83 @@ export class PhaseBView {
       sellGrid.appendChild(tile);
     });
     container.appendChild(sellGrid);
+  }
+
+  _getExactRarityCards(items, rarity) {
+    const targets = rarity === 'myth' ? ['myth', 'mythic'] : ['rare'];
+    return (Array.isArray(items) ? items : []).filter(it => {
+      const t = String((it && it.card && it.card.tier) || (it && it.rarity) || '').toLowerCase();
+      return targets.includes(t);
+    });
+  }
+
+  async _handleUpgradeTicketExchange(recipeId, requiredRarity, requiredCount, ticketsAwarded) {
+    if (this._exchangingUpgradeTicket || !this.inventoryModel || !this.userProfileModel) return;
+    const isVi = this._isVi();
+    const eligible = this._getExactRarityCards(this.inventoryModel.getItems(), requiredRarity)
+      .map(it => String(it.card_id || it.id || '').trim())
+      .filter(Boolean)
+      .slice(0, requiredCount);
+
+    if (eligible.length < requiredCount) {
+      this._toast(isVi
+        ? `⚠️ Cần ${requiredCount} thẻ ${requiredRarity.toUpperCase()} (hiện có ${eligible.length}).`
+        : `⚠️ Need ${requiredCount} ${requiredRarity.toUpperCase()} card(s) (have ${eligible.length}).`);
+      return;
+    }
+
+    const confirmMsg = isVi
+      ? `Xác nhận đổi ${requiredCount} thẻ ${requiredRarity.toUpperCase()} lấy +${ticketsAwarded} Vé Nâng Cấp?\n(Thao tác này sẽ xóa thẻ khỏi kho đồ và không thể hoàn tác.)`
+      : `Exchange ${requiredCount} ${requiredRarity.toUpperCase()} card(s) for +${ticketsAwarded} Upgrade Ticket(s)?`;
+    if (typeof confirm === 'function' && !confirm(confirmMsg)) return;
+
+    this._exchangingUpgradeTicket = true;
+    try {
+      const userId = this.userProfileModel.getUserId();
+      const idempotencyKey = `forge_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const resp = await fetch('/api/exchange-upgrade-tickets', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey
+        },
+        body: JSON.stringify({ userId, recipeId, cardIds: eligible, idempotencyKey })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.success) {
+        this._toast(`⚠️ ${data.error || 'Exchange failed'}`);
+        return;
+      }
+
+      if (Array.isArray(data.cards)) {
+        this.inventoryModel.clear();
+        this.inventoryModel.syncFromRemoteCards(data.cards);
+      } else {
+        eligible.forEach(cid => this.inventoryModel.removeItem(cid, { syncRemote: false }));
+      }
+      if (this.cardView) this.cardView.updateInventoryBadge(this.inventoryModel.getCount());
+
+      if (data.upgrade && this.upgradeModel && typeof this.upgradeModel.applyRemoteState === 'function') {
+        this.upgradeModel.applyRemoteState(data.upgrade);
+      } else if (this.upgradeModel) {
+        this.upgradeModel.addUpgradeTickets(ticketsAwarded);
+      }
+      if (this.userProfileModel) {
+        this.userProfileModel.upgrade = this.upgradeModel ? this.upgradeModel.getState() : this.userProfileModel.upgrade;
+      }
+
+      this._chime();
+      this._toast(isVi
+        ? `🎫 Đã đổi thành công +${ticketsAwarded} Vé Nâng Cấp!`
+        : `🎫 Exchanged for +${ticketsAwarded} Upgrade Ticket(s)!`);
+      if (typeof this.onUpgradeChanged === 'function') this.onUpgradeChanged();
+      this.renderMarketForge();
+      this.refreshAllBadges();
+    } catch (err) {
+      this._toast(`⚠️ ${err && err.message ? err.message : 'Network error'}`);
+    } finally {
+      this._exchangingUpgradeTicket = false;
+    }
   }
 
   _getMatchingCardsForRecipe(items, reqRarity) {

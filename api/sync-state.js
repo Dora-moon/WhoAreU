@@ -1,4 +1,4 @@
-import { getUserResources, updateUserResources, getUserCards, deleteUserCard } from './_db.js';
+import { getUserResources, updateUserResources, getUserCards, deleteUserCard, isServerAdminUser, normalizeUpgradeStateObj } from './_db.js';
 
 function sanitizeApiUserId(raw) {
   if (raw == null) return '';
@@ -39,8 +39,10 @@ export default async function handler(req, res) {
           : {}
       }));
       const savedSettings = resources.settings_json && typeof resources.settings_json === 'object'
-        ? resources.settings_json
+        ? { ...resources.settings_json }
         : {};
+      savedSettings.upgrade = normalizeUpgradeStateObj(savedSettings.upgrade);
+      const isAdmin = Boolean(resources.is_admin === true);
       const ownedCharms = (savedSettings.ownedCharms && typeof savedSettings.ownedCharms === 'object')
         ? savedSettings.ownedCharms
         : (savedSettings.economy?.ownedCharms || { charm_basic: 0, charm_advanced: 0, charm_x2: 0 });
@@ -57,6 +59,8 @@ export default async function handler(req, res) {
         exists,
         userId: resources.user_id,
         user_name: resources.user_name || '',
+        is_admin: isAdmin,
+        isAdmin: isAdmin,
         gems: resources.gems,
         pity_counter: resources.pity_counter,
         pityCounter: resources.pity_counter,
@@ -67,6 +71,7 @@ export default async function handler(req, res) {
         ownedCharms,
         activeCharm,
         redeemedGiftCodes,
+        upgrade: savedSettings.upgrade,
         settings: savedSettings,
         settings_json: savedSettings,
         cards: cards,
@@ -127,8 +132,27 @@ export default async function handler(req, res) {
       const total_spins = body.total_spins !== undefined ? body.total_spins : body.totalSpins;
       const total_exports = body.total_exports !== undefined ? body.total_exports : body.totalExports;
       const rawSettings = body.settings_json !== undefined ? body.settings_json : body.settings;
+      const clientClaimsAdmin = Boolean(
+        body.isAdmin === true ||
+        body.is_admin === true ||
+        (rawSettings && typeof rawSettings === 'object' && (rawSettings.isAdmin === true || rawSettings.is_admin === true))
+      );
+
+      // Server-validated admin privilege check: NEVER trust a bare client-side isAdmin: true.
+      const serverIsAdmin = await isServerAdminUser(userId);
+      if (clientClaimsAdmin && !serverIsAdmin) {
+        return res.status(403).json({
+          success: false,
+          isAdmin: false,
+          is_admin: false,
+          error: 'Forbidden: admin privileges are server-validated only'
+        });
+      }
+
       const settings_json = (rawSettings && typeof rawSettings === 'object') ? { ...rawSettings } : undefined;
       if (settings_json) {
+        delete settings_json.isAdmin;
+        delete settings_json.is_admin;
         if (body.ownedCharms !== undefined && settings_json.ownedCharms === undefined) {
           settings_json.ownedCharms = body.ownedCharms;
         }
@@ -137,6 +161,11 @@ export default async function handler(req, res) {
         }
         if (Array.isArray(body.redeemedGiftCodes) && settings_json.redeemedGiftCodes === undefined) {
           settings_json.redeemedGiftCodes = body.redeemedGiftCodes;
+        }
+        if (body.upgrade !== undefined && settings_json.upgrade === undefined) {
+          settings_json.upgrade = normalizeUpgradeStateObj(body.upgrade);
+        } else if (settings_json.upgrade !== undefined) {
+          settings_json.upgrade = normalizeUpgradeStateObj(settings_json.upgrade);
         }
       }
 
@@ -149,8 +178,10 @@ export default async function handler(req, res) {
         settings_json
       });
       const savedSettings = updated.settings_json && typeof updated.settings_json === 'object'
-        ? updated.settings_json
+        ? { ...updated.settings_json }
         : {};
+      savedSettings.upgrade = normalizeUpgradeStateObj(savedSettings.upgrade);
+      const isAdmin = Boolean(updated.is_admin === true);
       const ownedCharms = (savedSettings.ownedCharms && typeof savedSettings.ownedCharms === 'object')
         ? savedSettings.ownedCharms
         : (savedSettings.economy?.ownedCharms || { charm_basic: 0, charm_advanced: 0, charm_x2: 0 });
@@ -165,6 +196,8 @@ export default async function handler(req, res) {
         success: true,
         userId: updated.user_id,
         user_name: updated.user_name || '',
+        is_admin: isAdmin,
+        isAdmin: isAdmin,
         gems: updated.gems,
         pity_counter: updated.pity_counter,
         pityCounter: updated.pity_counter,
@@ -175,6 +208,7 @@ export default async function handler(req, res) {
         ownedCharms,
         activeCharm,
         redeemedGiftCodes,
+        upgrade: savedSettings.upgrade,
         settings: savedSettings,
         settings_json: savedSettings
       });

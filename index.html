@@ -35,6 +35,13 @@
         </div>
 
         <div class="tools spa-tools-right" role="toolbar" aria-label="Main Utilities">
+            <button class="ib topbar-upgrade-ring" id="btnOpenUpgrade" type="button" title="Lv.1 / 10 — Khối Nâng Cấp" aria-label="Upgrade Level 1">
+                <svg class="upgrade-ring-svg" viewBox="0 0 42 42" aria-hidden="true">
+                    <circle class="upgrade-ring-bg" cx="21" cy="21" r="17.5" fill="none" stroke-width="3.2"></circle>
+                    <circle class="upgrade-ring-fg" id="upgradeRingProgress" cx="21" cy="21" r="17.5" fill="none" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="109.96" stroke-dashoffset="109.96" transform="rotate(-90 21 21)"></circle>
+                </svg>
+                <span class="upgrade-ring-label" id="upgradeRingLabel"><small>Lv</small><b>1</b></span>
+            </button>
             <button class="ib ib-gems topbar-util-btn" id="btnGems" type="button" data-i18n-title="gemTip" data-tooltip="Gems / Số dư" title="Diamonds &amp; Gems" aria-label="Diamonds and Gems">💎 <span id="gemCount">1600</span></button>
 
             <button class="ib topbar-icon-btn" id="btnHome" type="button" data-spa-tab="gacha" data-tooltip="Trang chủ / Home" title="Trang chủ / Home" aria-label="Home">🏠</button>
@@ -307,16 +314,27 @@
                                 <span class="filter-summary-pill" id="sumEraSkin">1900+ · #c68642</span>
                             </summary>
                             <div class="filter-accordion-body">
-                                <!-- Historical Era Slider Card -->
+                                <!-- Historical Dual-Range Era Slider Card -->
                                 <div class="target-card">
                                     <div class="tfh">
-                                        <label class="card-title" for="eraYear" id="lblEra">Mốc lịch sử: <output id="eraOut">Từ 1900 đến Nay</output></label>
+                                        <label class="card-title" for="fEraFrom" id="lblEra">Mốc lịch sử: <output id="eraOut">500–2026</output></label>
                                         <span class="tfb">
                           <button class="mini sm" data-roll="era" type="button" data-i18n-title="diceTip">🎲</button>
                           <button class="mini sm lock" data-lock="era" type="button">🔓</button>
                         </span>
                                     </div>
-                                    <input type="range" id="eraYear" min="500" max="2020" step="10" value="1900" aria-labelledby="lblEra">
+                                    <div class="dual-range-wrap" id="eraDualRange">
+                                        <div class="dual-range-sliders">
+                                            <input type="range" id="eraFromRange" min="500" max="2026" step="1" value="500" aria-label="Era min year slider">
+                                            <input type="range" id="eraToRange" min="500" max="2026" step="1" value="2026" aria-label="Era max year slider">
+                                        </div>
+                                        <div class="dual-range-inputs" style="display:flex;gap:8px;align-items:center;margin-top:6px">
+                                            <input type="number" id="fEraFrom" min="500" max="2026" step="1" value="500" aria-label="Era from year" style="width:90px">
+                                            <span>–</span>
+                                            <input type="number" id="fEraTo" min="500" max="2026" step="1" value="2026" aria-label="Era to year" style="width:90px">
+                                            <span id="eraTypeTag" class="badge" data-type="real" data-confidence="verified" hidden>real</span>
+                                        </div>
+                                    </div>
                                 </div>
 
                                 <!-- Skin Tone Card -->
@@ -938,6 +956,15 @@
             <button class="btn ghost" id="btnClashConfirmSettings" type="button">⚙️ Đổi mô hình / API</button>
             <button class="btn ghost" id="btnClashConfirmOffline" type="button">🎮 Chạy bản Offline nhanh</button>
         </div>
+    </dialog>
+
+    <!-- Upgrade Block Modal Dialog ("Khối Nâng Cấp" Lv.1–10) -->
+    <dialog id="upgradeBlockDlg" class="way-compact-modal upgrade-block-dlg" aria-labelledby="upgradeBlockTitle">
+        <div class="dhead">
+            <h2 id="upgradeBlockTitle">⬆️ Khối Nâng Cấp (Lv.1–10)</h2>
+            <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
+        </div>
+        <div id="upgradeBlockBody" class="upgrade-block-body"></div>
     </dialog>
 
     <!-- Toast Notification -->

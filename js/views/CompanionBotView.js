@@ -214,6 +214,47 @@ export class CompanionBotView {
     this._roamTimer = null;
     this._hovered = false;
     this._roamOffset = { x: 0, y: 0 };
+
+    // Lumi Spin Log (NO level gate — available from Lv.1)
+    this._spinLog = [];
+  }
+
+  /**
+   * Append a spin / highlight / auto-spin event into Lumi's activity log.
+   * Available at Lv.1 with NO level gate.
+   */
+  appendSpinLog(entry = {}) {
+    if (!entry || typeof entry !== 'object') return;
+    const item = {
+      ts: Number(entry.ts) || Date.now(),
+      type: String(entry.type || 'pull'),
+      name: entry.name ? String(entry.name) : '',
+      tier: String(entry.tier || 'common').toLowerCase(),
+      score: entry.score != null ? Math.round(Number(entry.score) || 0) : null,
+      isLimit: Boolean(entry.isLimit),
+      cost: entry.cost != null ? Number(entry.cost) : null,
+      reason: entry.reason ? String(entry.reason) : '',
+      message: entry.message ? String(entry.message) : ''
+    };
+    this._spinLog.unshift(item);
+    if (this._spinLog.length > 50) {
+      this._spinLog = this._spinLog.slice(0, 50);
+    }
+    if (item.type === 'auto_stopped' && item.message && this.proactiveToastEl) {
+      this.proactiveToastEl.textContent = `⏸ ${item.message}`;
+      this.proactiveToastEl.hidden = false;
+      clearTimeout(this._proactiveTimer);
+      this._proactiveTimer = setTimeout(() => {
+        if (this.proactiveToastEl) this.proactiveToastEl.hidden = true;
+      }, 4500);
+    }
+    if (this._open && this._activeTab === 'chat') {
+      this.render();
+    }
+  }
+
+  getSpinLog() {
+    return [...this._spinLog];
   }
 
   init() {
@@ -893,6 +934,49 @@ export class CompanionBotView {
     };
 
     container.append(msgList, chips, form);
+
+    // Lumi Spin Log (NO level gate — available Lv.1)
+    if (this._spinLog.length > 0) {
+      const logBox = document.createElement('div');
+      logBox.className = 'bot-spin-log';
+      logBox.style.cssText = 'margin-top:8px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.05);font-size:11px;max-height:110px;overflow-y:auto;';
+      const logTitle = document.createElement('div');
+      logTitle.style.cssText = 'font-weight:700;opacity:0.85;margin-bottom:4px;';
+      logTitle.textContent = isVi ? '📜 Nhật ký quay (Lumi Log · Lv.1+)' : '📜 Spin Log (Lumi · Lv.1+)';
+      logBox.appendChild(logTitle);
+      this._spinLog.slice(0, 10).forEach(ev => {
+        const line = document.createElement('div');
+        line.style.cssText = 'padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.06);';
+        if (ev.message) {
+          line.textContent = `[${this._formatTime(ev.ts)}] ${ev.message}`;
+        } else {
+          const badge = ev.isLimit ? '★ LIMIT' : (ev.tier === 'myth' ? 'MYTHIC' : ev.tier.toUpperCase());
+          const prefix = ev.type === 'auto_pull' ? '⏱ Auto' : '🎲';
+          line.textContent = `[${this._formatTime(ev.ts)}] ${prefix} · ${badge} ${ev.name}${ev.score != null ? ` (${ev.score}%)` : ''}`;
+        }
+        logBox.appendChild(line);
+      });
+      container.appendChild(logBox);
+    }
+
+    // Auto-Spin Tab-Open Notice when unlocked (Lv.8+)
+    const upModel = this.userProfileModel && this.userProfileModel.upgradeModel;
+    if (upModel && typeof upModel.getAutoTicketState === 'function' && upModel.isAutoSpinSystemUnlocked()) {
+      const autoSt = upModel.getAutoTicketState();
+      const autoNote = document.createElement('div');
+      autoNote.className = 'bot-auto-note';
+      autoNote.style.cssText = 'margin-top:6px;font-size:10px;opacity:0.8;';
+      const intervalSec = Math.round((autoSt.intervalMs || 60000) / 1000);
+      autoNote.textContent = autoSt.isActive
+        ? (isVi
+          ? `⏱ Auto-Spin đang chạy khi mở tab (${autoSt.sessionMinutesRemaining}p còn lại · ${intervalSec}s/lần)`
+          : `⏱ Auto-Spin runs while this tab is open (${autoSt.sessionMinutesRemaining}m left · ${intervalSec}s/pull)`)
+        : (isVi
+          ? `⏱ Auto-Spin chỉ chạy khi tab đang mở · Vé còn: ${autoSt.ticketsRemaining} (không hết hạn)`
+          : `⏱ Auto-Spin runs while the app tab is open · Tickets: ${autoSt.ticketsRemaining} (never expire)`);
+      container.appendChild(autoNote);
+    }
+
     msgList.scrollTop = msgList.scrollHeight;
   }
 

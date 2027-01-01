@@ -1,18 +1,28 @@
 /**
  * @file MultiSourceCrawler.js
- * @description Rotating multi-source character discovery crawler that breaks out
- * of narrow Wikipedia first-page results across 4 sources:
- *   - Source A: 40+ Deep Wikipedia Categories (EN & VI) with randomized A-Z prefix
- *   - Source B: Wikipedia Outlinks (generator=links) from existing pool characters
- *   - Source C: 22+ Fandom Wikis with randomized gapfrom (A-Z)
- *   - Source D: Jikan / MyAnimeList API (for fictional / multiverse modes)
+ * @description Two-Stage Multi-Source Character Discovery & Replenishment (Master Upgrade v2.1 — Phase 3).
  *
- * Persists its rotating cursor in localStorage ('wg_crawler_cursor_v1') and
- * enforces rate-limit safety (max 3 staggered requests per cycle, 250ms apart).
+ * Sources:
+ *   - Wikidata (Two-Stage):
+ *       Stage 1: Candidate discovery (QID, label, P31 wd:Q5/wd:Q95074, P27, P21, P569/P570)
+ *       Stage 2: Metadata enrichment (P18, wikibase:sitelinks, P106, P172, P140, P166, P1441)
+ *   - Wikipedia: Regex noise gate + `pageprops=wikibase_item` entity-type verification
+ *   - Fandom (24 Wikis): Per-wiki `characterCategories` config using `generator=categorymembers`
+ *     with bounded subcategory traversal (replaces noisy `allpages`)
+ *   - Jikan API v4: `q` searches treated as name/keyword lookup only; post-fetch metadata checks
+ *     validate `hobby`/`weirdTrait` before accepting.
+ *
+ * Safety: per-filter-key cache, cooldown, concurrency limit, timeout, retry cap (HTTP 429 safe),
+ *         `excludeKeys` applied post-fetch, and cross-source dedup by QID / mal_id / normalized title.
  */
+
+import { evaluateCandidateMatch } from './ScoringEngine.js';
 
 export const CRAWLER_CURSOR_KEY = 'wg_crawler_cursor_v1';
 export const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+
+// Wikipedia regex noise gate (rejects categories, lists, disambiguation, templates, events, etc.)
+export const WIKI_NOISE_REGEX = /^(category:|thể loại:|list of\b|lists of\b|danh sách\b|template:|bản mẫu:|portal:|cổng thông tin:|help:|file:|tập tin:|wikipedia:|special:|module:|mô-đun:|draft:)/i;
 
 export const WIKI_CATEGORIES = [
   // Historical EN
@@ -64,30 +74,58 @@ export const WIKI_CATEGORIES = [
   { domain: 'en.wikipedia.org', category: 'Literary_characters', universe: 'fictional' }
 ];
 
-export const FANDOM_WIKIS = [
-  'genshin-impact',
-  'honkai-star-rail',
-  'zenless-zone-zero',
-  'wutheringwaves',
-  'leagueoflegends',
-  'valorant',
-  'naruto',
-  'onepiece',
-  'dragonball',
-  'bleach',
-  'attackontitan',
-  'jujutsu-kaisen',
-  'kimetsu-no-yaiba',
-  'marvel',
-  'dc',
-  'starwars',
-  'harrypotter',
-  'lotr',
-  'witcher',
-  'finalfantasy',
-  'zelda',
-  'sonic'
-];
+// 24 Fandom Wikis with explicit `characterCategories` config for
+// `generator=categorymembers` with bounded subcategory traversal.
+export const FANDOM_WIKI_CONFIGS = Object.freeze([
+  { slug: 'genshin-impact', characterCategories: ['Playable_Characters', 'Characters'] },
+  { slug: 'honkai-star-rail', characterCategories: ['Playable_Characters', 'Characters'] },
+  { slug: 'zenless-zone-zero', characterCategories: ['Agents', 'Characters'] },
+  { slug: 'wutheringwaves', characterCategories: ['Resonators', 'Characters'] },
+  { slug: 'leagueoflegends', characterCategories: ['Champions', 'Characters'] },
+  { slug: 'valorant', characterCategories: ['Agents', 'Characters'] },
+  { slug: 'naruto', characterCategories: ['Characters', 'Shinobi'] },
+  { slug: 'onepiece', characterCategories: ['Characters', 'Pirates'] },
+  { slug: 'dragonball', characterCategories: ['Characters', 'Saiyans'] },
+  { slug: 'bleach', characterCategories: ['Characters', 'Shinigami'] },
+  { slug: 'attackontitan', characterCategories: ['Characters', 'Soldiers'] },
+  { slug: 'jujutsu-kaisen', characterCategories: ['Characters', 'Jujutsu_Sorcerers'] },
+  { slug: 'kimetsu-no-yaiba', characterCategories: ['Characters', 'Demon_Slayers'] },
+  { slug: 'marvel', characterCategories: ['Characters', 'Superheroes'] },
+  { slug: 'dc', characterCategories: ['Characters', 'Heroes'] },
+  { slug: 'starwars', characterCategories: ['Individuals', 'Jedi'] },
+  { slug: 'harrypotter', characterCategories: ['Individuals', 'Wizards'] },
+  { slug: 'lotr', characterCategories: ['Characters', 'Elves'] },
+  { slug: 'witcher', characterCategories: ['Characters', 'Witchers'] },
+  { slug: 'finalfantasy', characterCategories: ['Playable_Characters', 'Characters'] },
+  { slug: 'zelda', characterCategories: ['Characters'] },
+  { slug: 'sonic', characterCategories: ['Characters'] },
+  { slug: 'myheroacademia', characterCategories: ['Characters', 'Pro_Heroes'] },
+  { slug: 'jojo', characterCategories: ['Characters', 'Stand_Users'] }
+]);
+
+export const FANDOM_WIKIS = FANDOM_WIKI_CONFIGS.map(w => w.slug);
+
+export function normalizeExternalTitleKey(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function getExternalDedupId(candidate = {}) {
+  if (candidate.qid || candidate.wikibase_item) {
+    return `qid:${String(candidate.qid || candidate.wikibase_item).trim().toUpperCase()}`;
+  }
+  if (candidate.mal_id || (candidate.pageid && String(candidate.pageid).startsWith('mal_'))) {
+    const id = candidate.mal_id || String(candidate.pageid).replace(/^mal_/, '');
+    return `mal:${String(id).trim()}`;
+  }
+  return `title:${normalizeExternalTitleKey(candidate.enTitle || candidate.name || candidate.title || '')}`;
+}
 
 export function freshCrawlerCursor() {
   return {
@@ -151,7 +189,218 @@ export class MultiSourceCrawler {
     this.wikiModel = wikiModel;
     this.cursor = loadCrawlerCursor();
     this.MAX_REQUESTS_PER_CYCLE = 3;
+    this.MAX_CONCURRENCY = 2;
     this.STAGGER_MS = 250;
+    this.MAX_RETRIES = 2;
+    this.FILTER_CACHE_TTL_MS = 5 * 60 * 1000;
+    this.FILTER_COOLDOWN_MS = 4000;
+    this.MAX_SUBCATEGORY_DEPTH = 1;
+    this._filterCache = new Map();       // filterKey -> { ts, results }
+    this._filterCooldowns = new Map();   // filterKey -> lastRunTs
+    this._activeRequests = 0;
+  }
+
+  _buildFilterCacheKey(inputs = {}) {
+    return JSON.stringify({
+      universe: inputs.universe || 'historical',
+      country: inputs.country || 'any',
+      gender: inputs.tgender || inputs.gender || 'any',
+      eraFrom: inputs.eraFrom ?? null,
+      eraTo: inputs.eraTo ?? null,
+      ethnicity: inputs.ethnicity || 'any',
+      religion: inputs.religion || 'any',
+      hobby: String(inputs.hobbies || inputs.hobby || inputs.trait || '').toLowerCase().trim()
+    });
+  }
+
+  _isInCooldown(filterKey) {
+    const last = this._filterCooldowns.get(filterKey) || 0;
+    return Date.now() - last < this.FILTER_COOLDOWN_MS;
+  }
+
+  async _withRetryAndConcurrency(fn) {
+    let attempt = 0;
+    while (this._activeRequests >= this.MAX_CONCURRENCY) {
+      await sleep(50);
+    }
+    this._activeRequests++;
+    try {
+      while (true) {
+        try {
+          return await fn();
+        } catch (err) {
+          if (err && err.message === 'rate limited') throw err;
+          if (attempt >= this.MAX_RETRIES) throw err;
+          attempt++;
+          await sleep(250 * attempt);
+        }
+      }
+    } finally {
+      this._activeRequests = Math.max(0, this._activeRequests - 1);
+    }
+  }
+
+  /**
+   * Cross-source deduplication by external ID (`QID` / `mal_id` / normalized title),
+   * `excludeKeys` enforcement, and validated post-fetch filtering so NO active
+   * filter is ever silently ignored.
+   */
+  applyPostFetchFilterAndDedup(candidates, inputs = {}, excludeKeys = []) {
+    const exSet = new Set(
+      Array.isArray(excludeKeys)
+        ? excludeKeys.map(k => String(k || '').trim()).filter(Boolean)
+        : (excludeKeys instanceof Set ? [...excludeKeys].map(String) : [])
+    );
+
+    const seenExternalIds = new Set();
+    const out = [];
+
+    for (const c of (Array.isArray(candidates) ? candidates : [])) {
+      if (!c || typeof c !== 'object') continue;
+      const title = String(c.title || c.name || '').trim();
+      if (!title || WIKI_NOISE_REGEX.test(title)) continue;
+
+      const charKey = c.char_key || c.pageid || title;
+      if (exSet.has(String(charKey)) || exSet.has(title)) continue;
+
+      const extId = getExternalDedupId(c);
+      if (!extId || extId === 'title:' || seenExternalIds.has(extId)) continue;
+
+      // Apply validated post-fetch filtering against EVERY active filter
+      const ev = evaluateCandidateMatch(c, inputs);
+      if (!ev.pass) continue;
+
+      seenExternalIds.add(extId);
+      out.push({
+        ...c,
+        _eval: ev,
+        matchScore: ev.matchScore,
+        score: ev.matchScore,
+        fameFactor: ev.fameFactor,
+        finalRankScore: ev.finalRankScore,
+        tier: ev.tier,
+        eraType: ev.eraType,
+        eraConfidence: ev.eraConfidence
+      });
+    }
+
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Wikidata Two-Stage SPARQL Queries
+  // ---------------------------------------------------------------------------
+  buildWikidataStage1Query(inputs = {}, limit = 25) {
+    const safeLimit = Math.max(1, Math.min(50, Number(limit) || 25));
+    const isFictional = inputs.universe === 'fictional';
+    const typeClause = isFictional
+      ? '?item wdt:P31 wd:Q95074 .'
+      : (inputs.universe === 'multiverse'
+        ? '{ ?item wdt:P31 wd:Q5 . } UNION { ?item wdt:P31 wd:Q95074 . }'
+        : '?item wdt:P31 wd:Q5 .');
+
+    const extra = [];
+    if (inputs.tgender === 'male') extra.push('?item wdt:P21 wd:Q6581097 .');
+    if (inputs.tgender === 'female') extra.push('?item wdt:P21 wd:Q6581072 .');
+
+    return `
+      SELECT DISTINCT ?item ?itemLabel ?type ?country ?gender ?birth ?death WHERE {
+        ${typeClause}
+        ${extra.join('\n        ')}
+        OPTIONAL { ?item wdt:P31 ?type . }
+        OPTIONAL { ?item wdt:P27 ?country . }
+        OPTIONAL { ?item wdt:P21 ?gender . }
+        OPTIONAL { ?item wdt:P569 ?birth . }
+        OPTIONAL { ?item wdt:P570 ?death . }
+        SERVICE wikibase:label { bd:serviceParam wikibase:language "en,vi". }
+      }
+      LIMIT ${safeLimit}
+    `.trim();
+  }
+
+  buildWikidataStage2Query(qids = []) {
+    const cleanQids = (Array.isArray(qids) ? qids : [])
+      .map(q => String(q || '').trim().toUpperCase())
+      .filter(q => /^Q\d+$/.test(q))
+      .slice(0, 30);
+    if (!cleanQids.length) return '';
+    const values = cleanQids.map(q => `wd:${q}`).join(' ');
+    return `
+      SELECT ?item ?image ?sitelinks ?occupation ?ethnicity ?religion ?award ?fromWork WHERE {
+        VALUES ?item { ${values} }
+        OPTIONAL { ?item wdt:P18 ?image . }
+        OPTIONAL { ?item wikibase:sitelinks ?sitelinks . }
+        OPTIONAL { ?item wdt:P106 ?occupation . }
+        OPTIONAL { ?item wdt:P172 ?ethnicity . }
+        OPTIONAL { ?item wdt:P140 ?religion . }
+        OPTIONAL { ?item wdt:P166 ?award . }
+        OPTIONAL { ?item wdt:P1441 ?fromWork . }
+      }
+    `.trim();
+  }
+
+  async fetchWikidataTwoStage(inputs = {}, limit = 20) {
+    if (typeof fetch === 'undefined' || !this.wikiModel) return [];
+    const sparql1 = this.buildWikidataStage1Query(inputs, limit);
+    const url1 = `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql1)}`;
+    const j1 = await this._withRetryAndConcurrency(() => this.wikiModel.cachedFetchJSON(url1, 8000));
+    const bindings1 = (j1 && j1.results && Array.isArray(j1.results.bindings)) ? j1.results.bindings : [];
+    if (!bindings1.length) return [];
+
+    const byQid = new Map();
+    for (const b of bindings1) {
+      const uri = b.item && b.item.value ? b.item.value : '';
+      const qid = uri.split('/').pop();
+      if (!qid || !/^Q\d+$/.test(qid) || byQid.has(qid)) continue;
+      const isFictional = inputs.universe === 'fictional' || (b.type && b.type.value && b.type.value.endsWith('/Q95074'));
+      const birthStr = b.birth && b.birth.value ? String(b.birth.value).slice(0, 4) : null;
+      const birthNum = birthStr && /^-?\d+$/.test(birthStr) ? Number(birthStr) : null;
+      byQid.set(qid, {
+        qid,
+        wikibase_item: qid,
+        char_key: `wd_${qid}`,
+        title: (b.itemLabel && b.itemLabel.value) || qid,
+        name: (b.itemLabel && b.itemLabel.value) || qid,
+        universe: isFictional ? 'fictional' : 'historical',
+        // Never fabricate fictional birth year
+        birth: isFictional ? null : birthNum,
+        eraType: isFictional ? 'fictional' : 'real',
+        eraConfidence: isFictional ? 'unknown' : (birthNum != null ? 'verified' : 'unknown'),
+        countryId: 'any',
+        gender: null,
+        source: 'wikidata',
+        sitelinks: 0
+      });
+    }
+
+    const qids = [...byQid.keys()];
+    const sparql2 = this.buildWikidataStage2Query(qids);
+    if (sparql2) {
+      try {
+        const url2 = `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql2)}`;
+        const j2 = await this._withRetryAndConcurrency(() => this.wikiModel.cachedFetchJSON(url2, 8000));
+        const bindings2 = (j2 && j2.results && Array.isArray(j2.results.bindings)) ? j2.results.bindings : [];
+        for (const b of bindings2) {
+          const uri = b.item && b.item.value ? b.item.value : '';
+          const qid = uri.split('/').pop();
+          const card = byQid.get(qid);
+          if (!card) continue;
+          if (b.image && b.image.value && !card.img) card.img = b.image.value;
+          if (b.sitelinks && b.sitelinks.value) {
+            card.sitelinks = Math.max(card.sitelinks || 0, Number(b.sitelinks.value) || 0);
+          }
+          if (b.occupation && b.occupation.value) card.occupationQid = b.occupation.value.split('/').pop();
+          if (b.ethnicity && b.ethnicity.value) card.ethnicityQid = b.ethnicity.value.split('/').pop();
+          if (b.religion && b.religion.value) card.religionQid = b.religion.value.split('/').pop();
+          if (b.award && b.award.value) card.awardQid = b.award.value.split('/').pop();
+          if (b.fromWork && b.fromWork.value) card.fromWorkQid = b.fromWork.value.split('/').pop();
+        }
+      } catch (err) {
+        console.warn('[MultiSourceCrawler] Wikidata Stage 2 enrichment skipped:', err && err.message ? err.message : err);
+      }
+    }
+
+    return [...byQid.values()];
   }
 
   _pickCategoriesForUniverse(universe) {
@@ -169,8 +418,8 @@ export class MultiSourceCrawler {
   // Advance cursor and return a plan of up to 3 staggered requests for this cycle.
   nextCyclePlan(universe = 'historical', seedPool = []) {
     const sources = (universe === 'fictional' || universe === 'multiverse')
-      ? ['A', 'B', 'C', 'D']
-      : ['A', 'B'];
+      ? ['A', 'B', 'C', 'D', 'W']
+      : ['A', 'B', 'W'];
 
     const source = sources[this.cursor.sourceIdx % sources.length];
     this.cursor.sourceIdx = (this.cursor.sourceIdx + 1) % 10000;
@@ -181,7 +430,13 @@ export class MultiSourceCrawler {
     const plan = [];
     const cats = this._pickCategoriesForUniverse(universe);
 
-    if (source === 'A') {
+    if (source === 'W') {
+      this.cursor.lastSource = 'W';
+      plan.push({ type: 'wikidata_two_stage', universe, limit: 20 });
+      const catEntry = cats[this.cursor.categoryIdx % cats.length];
+      this.cursor.categoryIdx = (this.cursor.categoryIdx + 1) % cats.length;
+      plan.push({ type: 'wiki_category', domain: catEntry.domain, category: catEntry.category, universe: catEntry.universe, prefix: letter, limit: 20 });
+    } else if (source === 'A') {
       const catEntry = cats[this.cursor.categoryIdx % cats.length];
       this.cursor.categoryIdx = (this.cursor.categoryIdx + 1) % cats.length;
       this.cursor.lastSource = 'A';
@@ -189,22 +444,15 @@ export class MultiSourceCrawler {
       this.cursor.lastLetter = letter;
       plan.push({ type: 'wiki_category', domain: catEntry.domain, category: catEntry.category, universe: catEntry.universe, prefix: letter, limit: 25 });
 
-      // Add a second distinct category in the same cycle for depth
       const catEntry2 = cats[(this.cursor.categoryIdx) % cats.length];
       this.cursor.categoryIdx = (this.cursor.categoryIdx + 1) % cats.length;
-      const letter2 = LETTERS[(this.cursor.letterIdx + 7) % LETTERS.length];
-      plan.push({ type: 'wiki_category', domain: catEntry2.domain, category: catEntry2.category, universe: catEntry2.universe, prefix: letter2, limit: 20 });
+      plan.push({ type: 'wiki_category', domain: catEntry2.domain, category: catEntry2.category, universe: catEntry2.universe, prefix: LETTERS[(this.cursor.letterIdx + 7) % LETTERS.length], limit: 20 });
 
-      // Optional 3rd request: Fandom or Jikan in fictional/multiverse, else another category
       if (universe === 'fictional' || universe === 'multiverse') {
-        const wiki = FANDOM_WIKIS[this.cursor.fandomIdx % FANDOM_WIKIS.length];
-        this.cursor.fandomIdx = (this.cursor.fandomIdx + 1) % FANDOM_WIKIS.length;
-        this.cursor.lastFandom = wiki;
-        plan.push({ type: 'fandom_allpages', wiki, gapfrom: letter, limit: 25 });
-      } else {
-        const catEntry3 = cats[(this.cursor.categoryIdx) % cats.length];
-        this.cursor.categoryIdx = (this.cursor.categoryIdx + 1) % cats.length;
-        plan.push({ type: 'wiki_category', domain: catEntry3.domain, category: catEntry3.category, universe: catEntry3.universe, prefix: LETTERS[(this.cursor.letterIdx + 13) % LETTERS.length], limit: 20 });
+        const cfg = FANDOM_WIKI_CONFIGS[this.cursor.fandomIdx % FANDOM_WIKI_CONFIGS.length];
+        this.cursor.fandomIdx = (this.cursor.fandomIdx + 1) % FANDOM_WIKI_CONFIGS.length;
+        this.cursor.lastFandom = cfg.slug;
+        plan.push({ type: 'fandom_categorymembers', wiki: cfg.slug, categories: cfg.characterCategories, limit: 25 });
       }
     } else if (source === 'B') {
       this.cursor.lastSource = 'B';
@@ -213,48 +461,34 @@ export class MultiSourceCrawler {
         c && c.title && (!c.source || c.source === 'wiki' || c.source === 'offline')
       );
       if (wikiSeeds.length > 0) {
-        for (let i = 0; i < Math.min(2, wikiSeeds.length); i++) {
-          const seed = wikiSeeds[(this.cursor.outlinkIdx + i) % wikiSeeds.length];
-          const domain = (seed.url && seed.url.includes('vi.wikipedia.org')) ? 'vi.wikipedia.org' : 'en.wikipedia.org';
-          plan.push({ type: 'wiki_outlinks', seedTitle: seed.enTitle || seed.title, domain, universe: seed.universe || universe, limit: 40 });
-        }
-        this.cursor.outlinkIdx = (this.cursor.outlinkIdx + 2) % Math.max(1, wikiSeeds.length);
+        const seed = wikiSeeds[this.cursor.outlinkIdx % wikiSeeds.length];
+        const domain = (seed.url && seed.url.includes('vi.wikipedia.org')) ? 'vi.wikipedia.org' : 'en.wikipedia.org';
+        plan.push({ type: 'wiki_outlinks', seedTitle: seed.enTitle || seed.title, domain, universe: seed.universe || universe, limit: 30 });
+        this.cursor.outlinkIdx = (this.cursor.outlinkIdx + 1) % Math.max(1, wikiSeeds.length);
       }
-      // Fill remaining slot(s) up to 3 with Source A category
-      while (plan.length < this.MAX_REQUESTS_PER_CYCLE) {
+      while (plan.length < this.MAX_REQUESTS_PER_CYCLE - 1) {
         const catEntry = cats[this.cursor.categoryIdx % cats.length];
         this.cursor.categoryIdx = (this.cursor.categoryIdx + 1) % cats.length;
-        this.cursor.lastCategory = `${catEntry.domain}:${catEntry.category}`;
         plan.push({ type: 'wiki_category', domain: catEntry.domain, category: catEntry.category, universe: catEntry.universe, prefix: letter, limit: 25 });
       }
     } else if (source === 'C') {
       this.cursor.lastSource = 'C';
-      this.cursor.lastLetter = letter;
-      const wiki1 = FANDOM_WIKIS[this.cursor.fandomIdx % FANDOM_WIKIS.length];
-      this.cursor.fandomIdx = (this.cursor.fandomIdx + 1) % FANDOM_WIKIS.length;
-      const wiki2 = FANDOM_WIKIS[this.cursor.fandomIdx % FANDOM_WIKIS.length];
-      this.cursor.fandomIdx = (this.cursor.fandomIdx + 1) % FANDOM_WIKIS.length;
-      this.cursor.lastFandom = wiki1;
-      plan.push({ type: 'fandom_allpages', wiki: wiki1, gapfrom: letter, limit: 25 });
-      plan.push({ type: 'fandom_allpages', wiki: wiki2, gapfrom: LETTERS[(this.cursor.letterIdx + 9) % LETTERS.length], limit: 25 });
-      const catEntry = cats[this.cursor.categoryIdx % cats.length];
-      this.cursor.categoryIdx = (this.cursor.categoryIdx + 1) % cats.length;
-      this.cursor.lastCategory = `${catEntry.domain}:${catEntry.category}`;
-      plan.push({ type: 'wiki_category', domain: catEntry.domain, category: catEntry.category, universe: catEntry.universe, prefix: letter, limit: 20 });
+      const cfg1 = FANDOM_WIKI_CONFIGS[this.cursor.fandomIdx % FANDOM_WIKI_CONFIGS.length];
+      this.cursor.fandomIdx = (this.cursor.fandomIdx + 1) % FANDOM_WIKI_CONFIGS.length;
+      const cfg2 = FANDOM_WIKI_CONFIGS[this.cursor.fandomIdx % FANDOM_WIKI_CONFIGS.length];
+      this.cursor.fandomIdx = (this.cursor.fandomIdx + 1) % FANDOM_WIKI_CONFIGS.length;
+      this.cursor.lastFandom = cfg1.slug;
+      plan.push({ type: 'fandom_categorymembers', wiki: cfg1.slug, categories: cfg1.characterCategories, limit: 25 });
+      plan.push({ type: 'fandom_categorymembers', wiki: cfg2.slug, categories: cfg2.characterCategories, limit: 25 });
     } else if (source === 'D') {
       this.cursor.lastSource = 'D';
-      this.cursor.lastLetter = letter;
       const page = 1 + Math.floor(Math.random() * 50);
       this.cursor.jikanPage = page;
       plan.push({ type: 'jikan_top', page, limit: 25 });
-      const wiki = FANDOM_WIKIS[this.cursor.fandomIdx % FANDOM_WIKIS.length];
-      this.cursor.fandomIdx = (this.cursor.fandomIdx + 1) % FANDOM_WIKIS.length;
-      this.cursor.lastFandom = wiki;
-      plan.push({ type: 'fandom_allpages', wiki, gapfrom: letter, limit: 25 });
-      const catEntry = cats[this.cursor.categoryIdx % cats.length];
-      this.cursor.categoryIdx = (this.cursor.categoryIdx + 1) % cats.length;
-      this.cursor.lastCategory = `${catEntry.domain}:${catEntry.category}`;
-      plan.push({ type: 'wiki_category', domain: catEntry.domain, category: catEntry.category, universe: catEntry.universe, prefix: letter, limit: 20 });
+      const cfg = FANDOM_WIKI_CONFIGS[this.cursor.fandomIdx % FANDOM_WIKI_CONFIGS.length];
+      this.cursor.fandomIdx = (this.cursor.fandomIdx + 1) % FANDOM_WIKI_CONFIGS.length;
+      this.cursor.lastFandom = cfg.slug;
+      plan.push({ type: 'fandom_categorymembers', wiki: cfg.slug, categories: cfg.characterCategories, limit: 25 });
     }
 
     this.cursor.wikiOffset = (this.cursor.wikiOffset + 15) % 200;
@@ -280,7 +514,8 @@ export class MultiSourceCrawler {
       gcmlimit: String(limit),
       gcmsort: 'sortkey',
       gcmstartsortkeyprefix: prefix || 'A',
-      prop: 'extracts|pageimages|description|info|langlinks',
+      prop: 'extracts|pageimages|description|info|langlinks|pageprops',
+      ppprop: 'wikibase_item|disambiguation',
       exintro: '1',
       explaintext: '1',
       exsentences: '3',
@@ -290,13 +525,24 @@ export class MultiSourceCrawler {
       lllang: isVi ? 'en' : 'vi',
       lllimit: '20'
     });
-    const j = await this.wikiModel.cachedFetchJSON(`https://${domain}/w/api.php?${params}`, 8000);
+    const j = await this._withRetryAndConcurrency(() => this.wikiModel.cachedFetchJSON(`https://${domain}/w/api.php?${params}`, 8000));
     const pages = j && j.query && j.query.pages ? Object.values(j.query.pages) : [];
     const isFictional = universe === 'fictional';
-    return pages.map(p => this.wikiModel.parsePage(p, isVi ? 'vi' : 'en', isFictional)).filter(Boolean);
+    return pages
+      .filter(p => p && p.title && !WIKI_NOISE_REGEX.test(p.title) && !(p.pageprops && p.pageprops.disambiguation !== undefined))
+      .map(p => {
+        const card = this.wikiModel.parsePage(p, isVi ? 'vi' : 'en', isFictional);
+        if (!card) return null;
+        if (p.pageprops && p.pageprops.wikibase_item) {
+          card.qid = p.pageprops.wikibase_item;
+          card.wikibase_item = p.pageprops.wikibase_item;
+        }
+        return card;
+      })
+      .filter(Boolean);
   }
 
-  async _fetchWikiOutlinks(seedTitle, domain = 'en.wikipedia.org', limit = 40, universe = 'historical') {
+  async _fetchWikiOutlinks(seedTitle, domain = 'en.wikipedia.org', limit = 30, universe = 'historical') {
     const isVi = domain.startsWith('vi');
     const params = new URLSearchParams({
       action: 'query',
@@ -306,7 +552,8 @@ export class MultiSourceCrawler {
       generator: 'links',
       gplnamespace: '0',
       gpllimit: String(limit),
-      prop: 'extracts|pageimages|description|info|langlinks',
+      prop: 'extracts|pageimages|description|info|langlinks|pageprops',
+      ppprop: 'wikibase_item|disambiguation',
       exintro: '1',
       explaintext: '1',
       exsentences: '3',
@@ -316,22 +563,39 @@ export class MultiSourceCrawler {
       lllang: isVi ? 'en' : 'vi',
       lllimit: '20'
     });
-    const j = await this.wikiModel.cachedFetchJSON(`https://${domain}/w/api.php?${params}`, 8000);
+    const j = await this._withRetryAndConcurrency(() => this.wikiModel.cachedFetchJSON(`https://${domain}/w/api.php?${params}`, 8000));
     const pages = j && j.query && j.query.pages ? Object.values(j.query.pages) : [];
     const isFictional = universe === 'fictional';
-    return pages.map(p => this.wikiModel.parsePage(p, isVi ? 'vi' : 'en', isFictional)).filter(Boolean);
+    return pages
+      .filter(p => p && p.title && !WIKI_NOISE_REGEX.test(p.title) && !(p.pageprops && p.pageprops.disambiguation !== undefined))
+      .map(p => {
+        const card = this.wikiModel.parsePage(p, isVi ? 'vi' : 'en', isFictional);
+        if (!card) return null;
+        if (p.pageprops && p.pageprops.wikibase_item) {
+          card.qid = p.pageprops.wikibase_item;
+          card.wikibase_item = p.pageprops.wikibase_item;
+        }
+        return card;
+      })
+      .filter(Boolean);
   }
 
-  async _fetchFandomAllPages(wikiSlug, gapfrom = 'A', limit = 25) {
+  /**
+   * Fandom Category Members crawler (replaces `allpages`) with bounded subcategory traversal.
+   */
+  async _fetchFandomCategoryMembers(wikiSlug, categories = ['Characters'], limit = 25, depth = 0) {
     const fandomDomain = wikiSlug.includes('.') ? wikiSlug : `${wikiSlug}.fandom.com`;
+    const primaryCat = Array.isArray(categories) && categories.length ? categories[0] : 'Characters';
+    const catTitle = primaryCat.startsWith('Category:') ? primaryCat : `Category:${primaryCat}`;
+
     const params = new URLSearchParams({
       action: 'query',
       format: 'json',
       origin: '*',
-      generator: 'allpages',
-      gapnamespace: '0',
-      gapfrom: gapfrom || 'A',
-      gaplimit: String(limit),
+      generator: 'categorymembers',
+      gcmtitle: catTitle,
+      gcmtype: depth < this.MAX_SUBCATEGORY_DEPTH ? 'page|subcat' : 'page',
+      gcmlimit: String(limit),
       prop: 'pageimages|images|info|revisions',
       rvprop: 'content',
       rvlimit: '1',
@@ -340,14 +604,40 @@ export class MultiSourceCrawler {
       imlimit: '5',
       inprop: 'url'
     });
-    const j = await this.wikiModel.cachedFetchJSON(`https://${fandomDomain}/api.php?${params}`, 8000);
-    const pages = j && j.query && j.query.pages ? Object.values(j.query.pages) : [];
-    return await this.wikiModel.parseFandomPages(pages, fandomDomain);
+    const j = await this._withRetryAndConcurrency(() => this.wikiModel.cachedFetchJSON(`https://${fandomDomain}/api.php?${params}`, 8000));
+    const allPages = j && j.query && j.query.pages ? Object.values(j.query.pages) : [];
+    const regularPages = allPages.filter(p => p && p.ns === 0);
+    const subcats = allPages.filter(p => p && p.ns === 14).slice(0, 2);
+
+    const cards = await this.wikiModel.parseFandomPages(regularPages, fandomDomain);
+
+    // Bounded subcategory traversal (max depth 1, max 1 subcategory hop per call)
+    if (depth < this.MAX_SUBCATEGORY_DEPTH && cards.length < 5 && subcats.length > 0) {
+      const subTitle = subcats[0].title;
+      try {
+        const subCards = await this._fetchFandomCategoryMembers(wikiSlug, [subTitle], Math.min(15, limit), depth + 1);
+        cards.push(...subCards);
+      } catch (_) {}
+    }
+
+    return cards.map(c => ({
+      ...c,
+      eraType: 'fictional',
+      eraConfidence: 'unknown',
+      birth: null
+    }));
   }
 
-  async _fetchJikanTopCharacters(page = 1, limit = 25) {
-    const url = `https://api.jikan.moe/v4/top/characters?page=${page}&limit=${limit}`;
-    const j = await this.wikiModel.fetchJSON(url, 8000);
+  /**
+   * Jikan API v4 character fetch.
+   * Preserves `favorites` for hidden `fameFactor` scoring and NEVER fabricates
+   * birth years from work release dates.
+   */
+  async _fetchJikanTopCharacters(page = 1, limit = 25, keywordQuery = '') {
+    const url = keywordQuery
+      ? `https://api.jikan.moe/v4/characters?q=${encodeURIComponent(keywordQuery)}&limit=${limit}`
+      : `https://api.jikan.moe/v4/top/characters?page=${page}&limit=${limit}`;
+    const j = await this._withRetryAndConcurrency(() => this.wikiModel.fetchJSON(url, 8000));
     const data = j && Array.isArray(j.data) ? j.data : [];
     return data
       .filter(ch => ch && ch.name)
@@ -362,12 +652,16 @@ export class MultiSourceCrawler {
           name,
           enTitle: name,
           wikiTitle: name,
-          birth: 2000,
+          mal_id: ch.mal_id || null,
+          favorites: Number(ch.favorites) || 0,
+          birth: null, // Never fabricate birth year for fictional characters
           death: null,
+          eraType: 'fictional',
+          eraConfidence: 'unknown',
           countryId: 'JP',
-          era: 'century_21',
+          era: 'any',
           ethnicity: 'any',
-          religion: 'polytheism',
+          religion: 'any',
           desc: 'Anime / Manga character (MyAnimeList)',
           summary: about || `${name} is a popular anime & manga character.`,
           summaryEn: about || `${name} is a popular anime & manga character.`,
@@ -386,13 +680,28 @@ export class MultiSourceCrawler {
       });
   }
 
-  // Execute a single harvest cycle (max 3 staggered requests, 250ms apart).
-  async crawlCycle(universe = 'historical', seedPool = []) {
+  // Execute a single harvest cycle with per-filter cache, cooldown, concurrency limit,
+  // retry cap, excludeKeys enforcement, and cross-source dedup.
+  async crawlCycle(universe = 'historical', seedPool = [], inputs = {}, excludeKeys = []) {
     if (typeof fetch === 'undefined') return [];
     if (this.wikiModel && typeof this.wikiModel.isRateLimited === 'function' && this.wikiModel.isRateLimited()) {
       console.warn('[MultiSourceCrawler] Rate-limited circuit breaker active — skipping cycle.');
       return [];
     }
+
+    const effectiveInputs = (inputs && typeof inputs === 'object' && Object.keys(inputs).length)
+      ? inputs
+      : { universe };
+    const filterKey = this._buildFilterCacheKey(effectiveInputs);
+
+    if (this._isInCooldown(filterKey)) {
+      const cached = this._filterCache.get(filterKey);
+      if (cached && Date.now() - cached.ts < this.FILTER_CACHE_TTL_MS) {
+        return this.applyPostFetchFilterAndDedup(cached.results, effectiveInputs, excludeKeys);
+      }
+      return [];
+    }
+    this._filterCooldowns.set(filterKey, Date.now());
 
     const plan = this.nextCyclePlan(universe, seedPool);
     const collected = [];
@@ -407,13 +716,16 @@ export class MultiSourceCrawler {
       const step = plan[i];
       try {
         let batch = [];
-        if (step.type === 'wiki_category') {
+        if (step.type === 'wikidata_two_stage') {
+          batch = await this.fetchWikidataTwoStage(effectiveInputs, step.limit);
+        } else if (step.type === 'wiki_category') {
           batch = await this._fetchWikiCategoryPrefix(step.domain, step.category, step.prefix, step.limit, step.universe);
         } else if (step.type === 'wiki_outlinks') {
           batch = await this._fetchWikiOutlinks(step.seedTitle, step.domain, step.limit, step.universe);
-        } else if (step.type === 'fandom_allpages') {
-          batch = await this._fetchFandomAllPages(step.wiki, step.gapfrom, step.limit);
+        } else if (step.type === 'fandom_categorymembers') {
+          batch = await this._fetchFandomCategoryMembers(step.wiki, step.categories, step.limit, 0);
         } else if (step.type === 'jikan_top') {
+          // Treat q searches as keyword lookup only; validate metadata post-fetch below
           batch = await this._fetchJikanTopCharacters(step.page, step.limit);
         }
         if (Array.isArray(batch)) {
@@ -428,7 +740,8 @@ export class MultiSourceCrawler {
       }
     }
 
-    return collected;
+    this._filterCache.set(filterKey, { ts: Date.now(), results: collected });
+    return this.applyPostFetchFilterAndDedup(collected, effectiveInputs, excludeKeys);
   }
 }
 

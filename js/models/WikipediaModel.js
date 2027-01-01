@@ -1014,7 +1014,10 @@ export class WikipediaModel {
       this._registerKnownDbKeys(this._prefetchPool);
 
       // Run one rotating multi-source crawl cycle (max 3 staggered requests, 250ms apart)
-      const discovered = await this._crawler.crawlCycle(universe, this._prefetchPool);
+      const excludeKeys = Array.isArray(this._recentPulledIds)
+        ? this._recentPulledIds.slice(-this._getExclusionWindow())
+        : [];
+      const discovered = await this._crawler.crawlCycle(universe, this._prefetchPool, inputs, excludeKeys);
       this._crawlerCursor = this._crawler.cursor;
       this._harvestCursor = this._crawlerCursor;
 

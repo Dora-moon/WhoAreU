@@ -1,313 +1,474 @@
 /**
  * @file ScoringEngine.js
- * @description Modular 3-Stage Scoring Engine for candidate matching.
- * Stage 1: Hard Constraints (Country, Gender, Ethnicity, Era, Religion)
- * Stage 2: Weighted Similarity with HOBBY_SEMANTIC_MAP
- * Stage 3: Cutoff & Rarity tier mapping
+ * @description Modular 3-Stage Scoring Engine for candidate matching (Master Upgrade v2.1).
+ * Stage 1: Hard Constraints (Universe, Country, Gender, Ethnicity, Religion, Era, SkinTone)
+ * Stage 2: Pure Filter Alignment (`matchScore` 0–100) using exact metadata rules:
+ *          verified -> 1.0, unknown -> 0.5, mismatch -> hard reject (pass: false).
+ *          Supports 6 Detail Mode sliders ONLY (NO fame slider):
+ *          country, gender, era, hobby, ethnicity, religion.
+ * Stage 3: Separate `fameFactor` (0–1, neutral fallback 0.35) and
+ *          `finalRankScore` = Math.min(100, matchScore * 0.88 + (fameFactor * 100) * 0.12).
  */
 
 import { HOBBY_SEMANTIC_MAP, hobbyKeywordsFor } from './UserProfileModel.js';
+import { DEFAULT_DETAIL_WEIGHTS, DETAIL_WEIGHT_KEYS } from './GachaUpgradeModel.js';
 
-/**
- * Semantic map for hobby/trait keyword expansion (VI & EN).
- * Each key maps to an array of lowercase keyword tokens.
- * Used by Stage 2 weighted similarity for hobby & customTrait matching.
- */
 export const HOBBY_SEMANTIC_MAP_EXPORT = HOBBY_SEMANTIC_MAP;
+export const NEUTRAL_FAME_FACTOR = 0.35;
 
 /**
- * Compute normalized fameScore (0..100) from available character metadata:
- * Wikipedia langlinks count, extract/summary length, portrait presence,
- * Jikan popularity/favorites rank, and iconic historical/limit status.
+ * Compute normalized hidden `fameFactor` in [0, 1].
+ * Sources:
+ *  - Wikidata `sitelinks` / `wikibase:sitelinks`
+ *  - Jikan `favorites`
+ *  - Neutral fallback: 0.35
+ */
+export function computeFameFactor(candidate = {}) {
+  if (!candidate || typeof candidate !== 'object') return NEUTRAL_FAME_FACTOR;
+
+  const sitelinks = Number(candidate.sitelinks ?? candidate['wikibase:sitelinks'] ?? candidate.langlinksCount ?? candidate.langlinks_count);
+  if (Number.isFinite(sitelinks) && sitelinks > 0) {
+    // Log scale: 1 sitelink ~0.12, 15 ~0.48, 50 ~0.68, 150+ ~0.88–1.0
+    return Math.max(0, Math.min(1, Number((Math.log10(sitelinks + 1) / 2.35).toFixed(4))));
+  }
+
+  const fav = Number(candidate.favorites ?? candidate.jikanFavorites);
+  if (Number.isFinite(fav) && fav > 0) {
+    // Log scale: 100 fav ~0.40, 1,000 ~0.60, 10,000 ~0.80, 100,000+ ~1.0
+    return Math.max(0, Math.min(1, Number((Math.log10(fav + 1) / 5.0).toFixed(4))));
+  }
+
+  return NEUTRAL_FAME_FACTOR;
+}
+
+/**
+ * Compute legacy 0..100 fameScore for backward compatibility with older views.
  */
 export function computeFameScore(candidate = {}) {
-  if (!candidate || typeof candidate !== 'object') return 25;
+  if (!candidate || typeof candidate !== 'object') return Math.round(NEUTRAL_FAME_FACTOR * 100);
   if (candidate.isSecretRecipe || candidate.isLimitCard) return 100;
-
-  let score = 18;
-
-  // 1. Portrait presence (+18)
-  if (candidate.customImage || candidate.img) score += 18;
-
-  // 2. Wikipedia langlinks count (up to +32)
-  const ll = Number(candidate.langlinksCount ?? candidate.langlinks_count ?? 0);
-  if (Number.isFinite(ll) && ll > 0) {
-    score += Math.min(32, Math.round(Math.log2(ll + 1) * 5.8));
-  }
-
-  // 3. Extract / summary richness (up to +18)
-  const summary = String(candidate.summaryEn || candidate.summary || candidate.desc || '');
-  if (summary.length >= 400) score += 18;
-  else if (summary.length >= 220) score += 12;
-  else if (summary.length >= 100) score += 6;
-
-  // 4. Jikan / MyAnimeList popularity rank or favorites (up to +20)
-  const fav = Number(candidate.favorites ?? candidate.jikanFavorites ?? 0);
-  const rank = Number(candidate.jikanRank ?? candidate.popularityRank ?? 0);
-  if (Number.isFinite(fav) && fav > 0) {
-    score += Math.min(20, Math.round(Math.log10(fav + 1) * 4.5));
-  } else if (Number.isFinite(rank) && rank > 0) {
-    score += Math.max(2, Math.min(20, Math.round(22 - rank / 100)));
-  }
-
-  // 5. Iconic curated offline pool bonus (+14)
-  if (candidate.source === 'offline') score += 14;
-
-  // 6. Notable historical keywords boost (up to +6)
-  const text = `${candidate.targetRole || ''} ${candidate.desc || ''}`.toLowerCase();
-  if (/nobel|emperor|queen|king|president|founder|inventor|genius|legend|god|hoàng đế|vua|nữ hoàng|nhà bác học|huyền thoại/.test(text)) {
-    score += 6;
-  }
-
-  return Math.max(0, Math.min(100, Math.round(score)));
+  return Math.max(0, Math.min(100, Math.round(computeFameFactor(candidate) * 100)));
 }
 
 /**
- * Combine filter matchScore (0..100) and character fameScore (0..100)
- * so truly famous, high-match characters rank higher in rarity & sampling.
+ * Internal ranking score combining pure `matchScore` (88%) and hidden `fameFactor` (12%).
  */
-export function combineMatchAndFame(matchScore, fameScore) {
+export function computeFinalRankScore(matchScore, fameFactor = NEUTRAL_FAME_FACTOR) {
   const m = Math.max(0, Math.min(100, Number(matchScore) || 0));
-  const f = Math.max(0, Math.min(100, Number(fameScore) || 0));
-  return Math.round(m * 0.72 + f * 0.28);
+  const f = Math.max(0, Math.min(1, Number.isFinite(Number(fameFactor)) ? Number(fameFactor) : NEUTRAL_FAME_FACTOR));
+  return Math.min(100, Number((m * 0.88 + (f * 100) * 0.12).toFixed(2)));
+}
+
+export function combineMatchAndFame(matchScore, fameScore) {
+  const f = (Number(fameScore) || 0) / 100;
+  return Math.round(computeFinalRankScore(matchScore, f));
 }
 
 /**
- * Evaluates a candidate against user inputs using the 3-stage engine.
- *
- * @param {Object} candidate - Parsed candidate card with metadata (countryId, gender, ethnicity, religion, birth, death, text, summary, etc.)
- * @param {Object} userInputs - Filter inputs from UserProfileModel.getInputs()
- * @returns {Object} { pass: boolean, score: number (0-100), matchedCriteria: Object, hobbyMatch: number }
+ * Derive era metadata without ever fabricating a fictional character's birth year
+ * from a work's release date.
  */
-export function evaluateCandidateMatch(candidate, userInputs) {
-  // ---------- STAGE 1: HARD CONSTRAINTS ----------
-  // Immediately reject if metadata explicitly contradicts active filters (not 'any')
-  const candCountryRaw = candidate.countryId || candidate.country || '';
-  const candCountryNorm = String(candCountryRaw).trim().toLowerCase();
-  const filterCountryRaw = userInputs.country || '';
-  const filterCountryNorm = String(filterCountryRaw).trim().toLowerCase();
-  const candBirth = candidate.birth != null
+export function getCandidateEraMetadata(candidate = {}) {
+  const isFictional = candidate.eraType === 'fictional' || candidate.universe === 'fictional';
+  const rawBirth = candidate.birth != null
     ? candidate.birth
     : (candidate.era_year != null ? candidate.era_year : (candidate.eraYear != null ? candidate.eraYear : null));
-  const candidateForEra = candBirth !== candidate.birth ? { ...candidate, birth: candBirth } : candidate;
 
-  // Country constraint
-  if (filterCountryNorm && filterCountryNorm !== 'any') {
-    if (candCountryNorm && candCountryNorm !== 'any' && !countriesMatch(candCountryNorm, filterCountryNorm)) {
-      // Check if text contains the target country as alternative match
-      const cItem = String(candidate.text || candidate.bio_en || candidate.bio_vi || candidate.summary || '').toLowerCase();
-      const countryKeywords = getCountryKeywords(filterCountryRaw);
-      if (!countryKeywords.some(kw => cItem.includes(kw.toLowerCase()))) {
-        return { pass: false, score: 0, reason: 'country mismatch', isCountryMismatch: true };
-      }
+  // Explicit guard: fictional character birth years must never be fabricated from work release year.
+  if (isFictional) {
+    const releaseYear = candidate.releaseYear ?? candidate.workReleaseYear ?? null;
+    const verifiedBirth = candidate.eraConfidence === 'verified' && candidate.eraType === 'real' && rawBirth != null && Number.isFinite(Number(rawBirth)) && Number(rawBirth) !== Number(releaseYear);
+    if (verifiedBirth) {
+      return { year: Number(rawBirth), eraType: 'fictional', eraConfidence: 'verified' };
     }
+    return { year: null, eraType: 'fictional', eraConfidence: 'unknown' };
   }
 
-  // Gender constraint
-  const filterGender = userInputs.tgender || userInputs.gender || 'any';
-  if (filterGender && filterGender !== 'any') {
-    if (candidate.gender && String(candidate.gender).toLowerCase() !== String(filterGender).toLowerCase()) {
-      return { pass: false, score: 0, reason: 'gender mismatch' };
-    }
+  if (rawBirth != null && rawBirth !== '' && Number.isFinite(Number(rawBirth))) {
+    return {
+      year: Math.trunc(Number(rawBirth)),
+      eraType: 'real',
+      eraConfidence: candidate.eraConfidence === 'unknown' ? 'unknown' : 'verified'
+    };
   }
+  return { year: null, eraType: 'real', eraConfidence: 'unknown' };
+}
 
-  // Ethnicity constraint
-  if (userInputs.ethnicity && userInputs.ethnicity !== 'any' && userInputs.ethnicity !== 'custom') {
-    if (candidate.ethnicity && candidate.ethnicity !== userInputs.ethnicity) {
-      // Check regex match in text
-      const ethRegex = getEthnicityRegex(userInputs.ethnicity);
-      if (ethRegex && !ethRegex.test(candidate.text || '')) {
-        return { pass: false, score: 0, reason: 'ethnicity mismatch' };
-      }
-    }
+/**
+ * Normalize Detail Mode weights (6 sliders ONLY, NO fame slider).
+ */
+export function normalizeDetailWeights(rawWeights = null) {
+  const src = (rawWeights && typeof rawWeights === 'object') ? rawWeights : DEFAULT_DETAIL_WEIGHTS;
+  const out = {};
+  for (const key of DETAIL_WEIGHT_KEYS) {
+    const n = Number(src[key]);
+    out[key] = Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : DEFAULT_DETAIL_WEIGHTS[key];
   }
+  return out;
+}
 
-  // Religion constraint
-  if (userInputs.religion && userInputs.religion !== 'any') {
-    if (candidate.religion && candidate.religion !== userInputs.religion) {
-      const relRegex = getReligionRegex(userInputs.religion);
-      if (relRegex && !relRegex.test(candidate.text || '')) {
-        return { pass: false, score: 0, reason: 'religion mismatch' };
-      }
-    }
+/**
+ * Compute live percentage breakdown for Detail Mode UI (sums to 100% over active filters).
+ */
+export function getNormalizedDetailPercentages(weights, activeFilters = DETAIL_WEIGHT_KEYS) {
+  const w = normalizeDetailWeights(weights);
+  const active = activeFilters.filter(f => DETAIL_WEIGHT_KEYS.includes(f));
+  if (active.length === 0) {
+    return Object.fromEntries(DETAIL_WEIGHT_KEYS.map(k => [k, 0]));
   }
-
-  // Era constraint (1900-2026)
-  const minYear = Number(userInputs.selectedMinYear || userInputs.eraYear || userInputs.year || userInputs.era || 1900);
-  if (minYear > 500 && candBirth != null) {
-    if (!isFigureInTimeframe(candidateForEra, minYear, 2026)) {
-      return { pass: false, score: 0, reason: 'era mismatch' };
-    }
+  const total = active.reduce((sum, f) => sum + (w[f] || 0), 0);
+  const out = Object.fromEntries(DETAIL_WEIGHT_KEYS.map(k => [k, 0]));
+  if (total === 0) {
+    const eq = +(100 / active.length).toFixed(1);
+    active.forEach(f => { out[f] = eq; });
+    return out;
   }
+  active.forEach(f => {
+    out[f] = +(((w[f] || 0) / total) * 100).toFixed(1);
+  });
+  return out;
+}
 
-  // ---------- STAGE 2: WEIGHTED SIMILARITY ----------
-  // Weights summing to 100
-  const WT = {
-    country: 25,
-    ethnicity: 20,
-    gender: 20,
-    era: 15,
-    religion: 15,
-    hobby: 25  // includes customTrait
-  };
-
-  const scores = {};
-  let totalWeighted = 0;
-
-  // Country match
-  if (!filterCountryNorm || filterCountryNorm === 'any' || candidate.universe === 'fictional') {
-    scores.country = 0.85;
-  } else if (candCountryNorm && countriesMatch(candCountryNorm, filterCountryNorm)) {
-    scores.country = 1.0;
-  } else {
-    const cItem = String(candidate.text || candidate.bio_en || candidate.bio_vi || candidate.summary || '').toLowerCase();
-    const countryKeywords = getCountryKeywords(filterCountryRaw);
-    scores.country = countryKeywords.some(kw => cItem.includes(kw.toLowerCase())) ? 0.9 : 0.15;
-  }
-
-  // Ethnicity match
-  if (!userInputs.ethnicity || userInputs.ethnicity === 'any' || candidate.universe === 'fictional') {
-    scores.ethnicity = 0.85;
-  } else if (userInputs.ethnicity === 'custom' && userInputs.ethnicityCustom) {
-    scores.ethnicity = (candidate.text || '').toLowerCase().includes(userInputs.ethnicityCustom.toLowerCase()) ? 1.0 : 0.2;
-  } else if (candidate.ethnicity === userInputs.ethnicity) {
-    scores.ethnicity = 1.0;
-  } else {
-    const ethRegex = getEthnicityRegex(userInputs.ethnicity);
-    scores.ethnicity = (ethRegex && ethRegex.test(candidate.text || '')) ? 0.9 : 0.15;
-  }
-
-  // Gender match
-  if (!filterGender || filterGender === 'any') {
-    scores.gender = 0.7;
-  } else if (candidate.gender) {
-    scores.gender = String(candidate.gender).toLowerCase() === String(filterGender).toLowerCase() ? 1.0 : 0.05;
-  } else {
-    scores.gender = 0.4;
-  }
-
-  // Era match
-  if (candidate.universe === 'fictional' || minYear <= 500) {
-    scores.era = 1.0;
-  } else if (candBirth != null && candBirth >= minYear && candBirth <= 2026) {
-    scores.era = 1.0;
-  } else if (candidate.death != null && candidate.death >= minYear && (candBirth == null || candBirth <= 2026)) {
-    scores.era = 0.95;
-  } else if (isFigureInTimeframe(candidateForEra, minYear, 2026)) {
-    scores.era = 0.9;
-  } else if (candBirth != null) {
-    const dist = candBirth < minYear ? minYear - candBirth : candBirth - 2026;
-    scores.era = Math.min(1, Math.max(0.05, 1 - dist / 60));
-  } else {
-    scores.era = 0.4;
-  }
-
-  // Religion match
-  if (!userInputs.religion || userInputs.religion === 'any' || candidate.universe === 'fictional') {
-    scores.religion = 0.85;
-  } else if (candidate.religion === userInputs.religion) {
-    scores.religion = 1.0;
-  } else {
-    const relRegex = getReligionRegex(userInputs.religion);
-    scores.religion = (relRegex && relRegex.test(candidate.text || '')) ? 0.9 : 0.15;
-  }
-
-  // Hobby & customTrait match (using HOBBY_SEMANTIC_MAP)
-  const hobbyInput = (userInputs.hobbies || '') + ' ' + (userInputs.trait || '');
-  const hobbyKeywords = hobbyKeywordsFor(userInputs.hobbies, userInputs.trait);
-
-  if (hobbyKeywords.length === 0) {
-    scores.hobby = 0.15;
-  } else {
-    const text = (candidate.text || '').toLowerCase();
-    let hits = 0;
-    for (const kw of hobbyKeywords) {
-      if (text.includes(kw.toLowerCase())) hits++;
-    }
-    scores.hobby = Math.min(1, 0.15 + hits * 0.35);
-  }
-
-  // Compute weighted total
-  for (const key of Object.keys(WT)) {
-    totalWeighted += (scores[key] || 0) * WT[key];
-  }
-
-  const rawScore = Math.min(100, Math.round(totalWeighted));
-
-  // Apply universe multiplier
-  const targetUniverse = userInputs.universe || 'historical';
-  const cardUniverse = candidate.universe || 'historical';
-  let universeMultiplier = 1.0;
-  if (targetUniverse === 'multiverse') {
-    universeMultiplier = 1.0;
-  } else if (targetUniverse !== cardUniverse) {
-    universeMultiplier = 0.35;
-  }
-
-  const finalScore = Math.min(100, Math.round(rawScore * universeMultiplier));
-
-  // ---------- STAGE 3: CUTOFF & RARITY ----------
-  // Count active filters (not 'any')
-  let activeFilters = 0;
-  if (userInputs.country && userInputs.country !== 'any') activeFilters++;
-  if (userInputs.ethnicity && userInputs.ethnicity !== 'any' && userInputs.ethnicity !== 'custom') activeFilters++;
-  if (userInputs.religion && userInputs.religion !== 'any') activeFilters++;
-  if (userInputs.tgender && userInputs.tgender !== 'any') activeFilters++;
-  if (minYear > 500) activeFilters++; // era filter active
-
-  // Apply cutoff
-  let cutoff = 30; // fallback
-  if (activeFilters >= 2) {
-    cutoff = 45;
-  }
-
-  if (finalScore < cutoff) {
-    // If fewer than 10 candidates would survive, relax to 30%
-    // (handled by caller based on pool size)
+/**
+ * Evaluates a candidate against user inputs using the Master Upgrade v2.1 3-stage engine.
+ *
+ * Returns:
+ *   {
+ *     pass: boolean,
+ *     matchScore: number (0–100, pure filter alignment),
+ *     score: number (alias of matchScore for UI compatibility),
+ *     fameFactor: number (0–1, hidden popularity),
+ *     fameScore: number (0–100, alias),
+ *     finalRankScore: number (0–100, matchScore * 0.88 + fameFactor * 100 * 0.12),
+ *     tier: 'myth' | 'rare' | 'mid' | 'common' | null,
+ *     matchedCriteria: Object,
+ *     activeFilters: string[],
+ *     eraType: 'real' | 'fictional',
+ *     eraConfidence: 'verified' | 'unknown',
+ *     reason?: string
+ *   }
+ */
+export function evaluateCandidateMatch(candidate, userInputs = {}, options = {}) {
+  if (!candidate || typeof candidate !== 'object') {
     return {
       pass: false,
-      score: finalScore,
-      matchedCriteria: scores,
-      hobbyMatch: scores.hobby,
-      cutoff,
-      activeFilters,
-      reason: 'below cutoff'
+      matchScore: 0,
+      score: 0,
+      fameFactor: NEUTRAL_FAME_FACTOR,
+      fameScore: Math.round(NEUTRAL_FAME_FACTOR * 100),
+      finalRankScore: 0,
+      tier: null,
+      reason: 'invalid candidate'
     };
   }
 
-  // Map combined (matchScore + fameScore) to rarity tier.
-  // Tighter thresholds keep Rare scarce and meaningfully tied to fame + fit.
-  const fameScore = computeFameScore(candidate);
-  const combinedScore = combineMatchAndFame(finalScore, fameScore);
-  let rarity;
-  if (candidate.isSecretRecipe || candidate.isLimitCard) rarity = 'myth';
-  else if (combinedScore >= 86 && fameScore >= 50) rarity = 'rare';
-  else if (combinedScore >= 64) rarity = 'mid';
-  else if (finalScore >= 45) rarity = 'common';
-  else rarity = null;
+  const inputs = (userInputs && typeof userInputs === 'object') ? userInputs : {};
+  const fameFactor = computeFameFactor(candidate);
+  const fameScore = Math.round(fameFactor * 100);
+  const eraMeta = getCandidateEraMetadata(candidate);
+
+  // ---------- STAGE 1: HARD CONSTRAINTS ----------
+  // Universe is a Stage 1 hard constraint (separate from the 6 Detail Mode sliders).
+  const targetUniverse = String(inputs.universe || 'historical').trim().toLowerCase();
+  const cardUniverse = String(candidate.universe || 'historical').trim().toLowerCase();
+  if (targetUniverse && targetUniverse !== 'multiverse' && targetUniverse !== 'any' && cardUniverse && cardUniverse !== 'multiverse') {
+    if (cardUniverse !== targetUniverse) {
+      return {
+        pass: false,
+        matchScore: 0,
+        score: 0,
+        fameFactor,
+        fameScore,
+        finalRankScore: 0,
+        tier: null,
+        eraType: eraMeta.eraType,
+        eraConfidence: eraMeta.eraConfidence,
+        reason: 'universe mismatch'
+      };
+    }
+  }
+
+  // Skin Tone is a Stage 1 filter/modifier separate from the 6 Detail Mode sliders.
+  const filterSkin = String(inputs.skinTone || inputs.skin || 'any').trim().toLowerCase();
+  const candSkin = String(candidate.skinTone || candidate.skin || 'any').trim().toLowerCase();
+  if (filterSkin && filterSkin !== 'any' && candSkin && candSkin !== 'any') {
+    if (candSkin !== filterSkin) {
+      return {
+        pass: false,
+        matchScore: 0,
+        score: 0,
+        fameFactor,
+        fameScore,
+        finalRankScore: 0,
+        tier: null,
+        eraType: eraMeta.eraType,
+        eraConfidence: eraMeta.eraConfidence,
+        reason: 'skinTone mismatch'
+      };
+    }
+  }
+
+  // Exact Metadata Match Values per filter:
+  //   verified -> 1.0
+  //   unknown  -> 0.5
+  //   mismatch -> Hard reject (pass: false)
+  const matchedCriteria = {};
+  const activeFilters = [];
+  const textBlob = String(candidate.text || candidate.bio_en || candidate.bio_vi || candidate.summary || '').toLowerCase();
+
+  // 1. Country
+  const filterCountryRaw = inputs.country || '';
+  const filterCountryNorm = String(filterCountryRaw).trim().toLowerCase();
+  if (filterCountryNorm && filterCountryNorm !== 'any') {
+    activeFilters.push('country');
+    const candCountryRaw = candidate.countryId || candidate.country || '';
+    const candCountryNorm = String(candCountryRaw).trim().toLowerCase();
+    if (!candCountryNorm || candCountryNorm === 'any' || candCountryNorm === 'unknown') {
+      const countryKeywords = getCountryKeywords(filterCountryRaw);
+      if (textBlob && countryKeywords.some(kw => textBlob.includes(kw.toLowerCase()))) {
+        matchedCriteria.country = 1.0;
+      } else {
+        matchedCriteria.country = 0.5;
+      }
+    } else if (countriesMatch(candCountryNorm, filterCountryNorm)) {
+      matchedCriteria.country = 1.0;
+    } else {
+      const countryKeywords = getCountryKeywords(filterCountryRaw);
+      if (textBlob && countryKeywords.some(kw => textBlob.includes(kw.toLowerCase()))) {
+        matchedCriteria.country = 1.0;
+      } else {
+        return {
+          pass: false,
+          matchScore: 0,
+          score: 0,
+          fameFactor,
+          fameScore,
+          finalRankScore: 0,
+          tier: null,
+          isCountryMismatch: true,
+          eraType: eraMeta.eraType,
+          eraConfidence: eraMeta.eraConfidence,
+          reason: 'country mismatch'
+        };
+      }
+    }
+  }
+
+  // 2. Gender
+  const filterGender = String(inputs.tgender || inputs.gender || 'any').trim().toLowerCase();
+  if (filterGender && filterGender !== 'any') {
+    activeFilters.push('gender');
+    const candGender = String(candidate.gender || '').trim().toLowerCase();
+    if (!candGender || candGender === 'any' || candGender === 'unknown') {
+      matchedCriteria.gender = 0.5;
+    } else if (candGender === filterGender) {
+      matchedCriteria.gender = 1.0;
+    } else {
+      return {
+        pass: false,
+        matchScore: 0,
+        score: 0,
+        fameFactor,
+        fameScore,
+        finalRankScore: 0,
+        tier: null,
+        eraType: eraMeta.eraType,
+        eraConfidence: eraMeta.eraConfidence,
+        reason: 'gender mismatch'
+      };
+    }
+  }
+
+  // 3. Era (Dual-Range [eraFrom, eraTo] or single minYear > 500)
+  const rawEraFrom = inputs.eraFrom != null && inputs.eraFrom !== '' ? Number(inputs.eraFrom) : null;
+  const rawEraTo = inputs.eraTo != null && inputs.eraTo !== '' ? Number(inputs.eraTo) : null;
+  const rawMinYear = Number(inputs.selectedMinYear ?? inputs.eraYear ?? inputs.year ?? inputs.era);
+  const dualRangeActive = Number.isFinite(rawEraFrom) && Number.isFinite(rawEraTo) && rawEraFrom <= rawEraTo && !(rawEraFrom <= 500 && rawEraTo >= 2026);
+  const singleEraActive = !dualRangeActive && Number.isFinite(rawMinYear) && rawMinYear > 500;
+
+  if (dualRangeActive || singleEraActive) {
+    activeFilters.push('era');
+    const minY = dualRangeActive ? rawEraFrom : rawMinYear;
+    const maxY = dualRangeActive ? rawEraTo : 2026;
+
+    if (eraMeta.eraConfidence === 'unknown' || eraMeta.year === null) {
+      // Unknown birth year (including fictional characters where we never fabricate birth year from release year)
+      matchedCriteria.era = 0.5;
+    } else if (eraMeta.year >= minY && eraMeta.year <= maxY) {
+      matchedCriteria.era = 1.0;
+    } else if (!dualRangeActive && isFigureInTimeframe({ ...candidate, birth: eraMeta.year }, minY, maxY)) {
+      matchedCriteria.era = 1.0;
+    } else {
+      return {
+        pass: false,
+        matchScore: 0,
+        score: 0,
+        fameFactor,
+        fameScore,
+        finalRankScore: 0,
+        tier: null,
+        eraType: eraMeta.eraType,
+        eraConfidence: eraMeta.eraConfidence,
+        reason: 'era mismatch'
+      };
+    }
+  }
+
+  // 4. Hobby / Trait
+  const hobbyKeywords = hobbyKeywordsFor(inputs.hobbies || inputs.hobby, inputs.trait);
+  if (hobbyKeywords.length > 0) {
+    activeFilters.push('hobby');
+    if (!textBlob) {
+      matchedCriteria.hobby = 0.5;
+    } else {
+      let hits = 0;
+      for (const kw of hobbyKeywords) {
+        if (textBlob.includes(kw.toLowerCase())) hits++;
+      }
+      matchedCriteria.hobby = hits > 0 ? 1.0 : 0.5;
+    }
+  }
+
+  // 5. Ethnicity
+  const filterEth = String(inputs.ethnicity || 'any').trim().toLowerCase();
+  if (filterEth && filterEth !== 'any') {
+    activeFilters.push('ethnicity');
+    const candEth = String(candidate.ethnicity || '').trim().toLowerCase();
+    if (filterEth === 'custom') {
+      const customTerm = String(inputs.ethnicityCustom || '').trim().toLowerCase();
+      if (!customTerm) {
+        matchedCriteria.ethnicity = 0.5;
+      } else if (candEth && candEth === customTerm) {
+        matchedCriteria.ethnicity = 1.0;
+      } else if (textBlob && textBlob.includes(customTerm)) {
+        matchedCriteria.ethnicity = 1.0;
+      } else if (!candEth || candEth === 'any' || candEth === 'unknown') {
+        matchedCriteria.ethnicity = 0.5;
+      } else {
+        return {
+          pass: false,
+          matchScore: 0,
+          score: 0,
+          fameFactor,
+          fameScore,
+          finalRankScore: 0,
+          tier: null,
+          eraType: eraMeta.eraType,
+          eraConfidence: eraMeta.eraConfidence,
+          reason: 'ethnicity mismatch'
+        };
+      }
+    } else if (!candEth || candEth === 'any' || candEth === 'unknown') {
+      const ethRegex = getEthnicityRegex(filterEth);
+      matchedCriteria.ethnicity = (ethRegex && textBlob && ethRegex.test(textBlob)) ? 1.0 : 0.5;
+    } else if (candEth === filterEth) {
+      matchedCriteria.ethnicity = 1.0;
+    } else {
+      const ethRegex = getEthnicityRegex(filterEth);
+      if (ethRegex && textBlob && ethRegex.test(textBlob)) {
+        matchedCriteria.ethnicity = 1.0;
+      } else {
+        return {
+          pass: false,
+          matchScore: 0,
+          score: 0,
+          fameFactor,
+          fameScore,
+          finalRankScore: 0,
+          tier: null,
+          eraType: eraMeta.eraType,
+          eraConfidence: eraMeta.eraConfidence,
+          reason: 'ethnicity mismatch'
+        };
+      }
+    }
+  }
+
+  // 6. Religion
+  const filterRel = String(inputs.religion || 'any').trim().toLowerCase();
+  if (filterRel && filterRel !== 'any') {
+    activeFilters.push('religion');
+    const candRel = String(candidate.religion || '').trim().toLowerCase();
+    if (!candRel || candRel === 'any' || candRel === 'unknown') {
+      const relRegex = getReligionRegex(filterRel);
+      matchedCriteria.religion = (relRegex && textBlob && relRegex.test(textBlob)) ? 1.0 : 0.5;
+    } else if (candRel === filterRel) {
+      matchedCriteria.religion = 1.0;
+    } else {
+      const relRegex = getReligionRegex(filterRel);
+      if (relRegex && textBlob && relRegex.test(textBlob)) {
+        matchedCriteria.religion = 1.0;
+      } else {
+        return {
+          pass: false,
+          matchScore: 0,
+          score: 0,
+          fameFactor,
+          fameScore,
+          finalRankScore: 0,
+          tier: null,
+          eraType: eraMeta.eraType,
+          eraConfidence: eraMeta.eraConfidence,
+          reason: 'religion mismatch'
+        };
+      }
+    }
+  }
+
+  // ---------- STAGE 2: PURE MATCH SCORE (0–100) ----------
+  const weights = normalizeDetailWeights(options.detailWeights || inputs.detailWeights || DEFAULT_DETAIL_WEIGHTS);
+  let matchScore;
+
+  if (activeFilters.length === 0) {
+    matchScore = 100;
+  } else {
+    const totalWeight = activeFilters.reduce((sum, f) => sum + (weights[f] || 0), 0);
+    const effectiveWeights = totalWeight === 0
+      ? Object.fromEntries(activeFilters.map(f => [f, 1]))
+      : weights;
+
+    let weightedSum = 0;
+    let denom = 0;
+    for (const f of activeFilters) {
+      const w = Math.max(0, Number(effectiveWeights[f]) || 0);
+      if (w <= 0) continue;
+      weightedSum += (matchedCriteria[f] ?? 0.5) * w;
+      denom += w;
+    }
+    matchScore = denom > 0 ? Math.min(100, Math.round((weightedSum / denom) * 100)) : 100;
+  }
+
+  // ---------- STAGE 3: SEPARATE FAME & FINAL RANK SCORE ----------
+  const finalRankScore = computeFinalRankScore(matchScore, fameFactor);
+
+  let tier;
+  if (candidate.isSecretRecipe || candidate.isLimitCard) tier = 'myth';
+  else if (finalRankScore >= 86) tier = 'rare';
+  else if (finalRankScore >= 64) tier = 'mid';
+  else tier = 'common';
 
   return {
     pass: true,
-    score: finalScore,
+    matchScore,
+    score: matchScore,
+    fameFactor,
     fameScore,
-    combinedScore,
-    tier: rarity,
-    matchedCriteria: scores,
-    hobbyMatch: scores.hobby,
-    cutoff,
-    activeFilters
+    combinedScore: Math.round(finalRankScore),
+    finalRankScore,
+    tier,
+    matchedCriteria,
+    hobbyMatch: matchedCriteria.hobby ?? null,
+    activeFilters,
+    eraType: eraMeta.eraType,
+    eraConfidence: eraMeta.eraConfidence
   };
 }
 
-/**
- * Helper: Get country search keywords from UserProfileModel constants
- * (Import would cause circular dependency, so we inline the logic)
- */
 function getCountryKeywords(countryId) {
   const countryMap = {
     'VN': ['vietnam', 'vietnamese', 'việt nam'],
     'AT': ['austria', 'austrian', 'áo'],
-    'US': ['american', 'united states', 'usa', 'hoa kỳ', 'hòa kỳ'],
+    'US': ['american', 'united states', 'usa', 'hoa kỳ'],
     'CN': ['chinese', 'china', 'trung quốc'],
     'JP': ['japanese', 'japan', 'nhật bản'],
     'KR': ['korean', 'korea', 'south korea', 'hàn quốc'],
@@ -320,12 +481,14 @@ function getCountryKeywords(countryId) {
     'ES': ['spanish', 'spain', 'tây ban nha'],
     'EG': ['egypt', 'egyptian', 'ai cập'],
     'MN': ['mongolia', 'mongolian', 'mông cổ'],
-    'RS': ['serbia', 'serbian', 'serbia'],
+    'RS': ['serbia', 'serbian'],
     'BR': ['brazilian', 'brazil'],
     'MX': ['mexican', 'mexico'],
     'AR': ['argentine', 'argentina'],
     'CA': ['canadian', 'canada'],
-    'AU': ['australian', 'australia', 'úc']
+    'AU': ['australian', 'australia', 'úc'],
+    'PL': ['polish', 'poland', 'ba lan'],
+    'SE': ['swedish', 'sweden', 'thụy điển']
   };
   const key = String(countryId || '').trim();
   const upper = key.toUpperCase();
@@ -347,9 +510,6 @@ function countriesMatch(candCountry, filterCountry) {
   return fKws.includes(c) || cKws.includes(f);
 }
 
-/**
- * Helper: Get ethnicity regex from ETHNICITIES constant
- */
 function getEthnicityRegex(ethnicityId) {
   const ethnicityPatterns = {
     'jewish': /jewish|jew|judaism|hebrew|do thái/i,
@@ -363,9 +523,6 @@ function getEthnicityRegex(ethnicityId) {
   return ethnicityPatterns[ethnicityId];
 }
 
-/**
- * Helper: Get religion regex from RELIGIONS constant
- */
 function getReligionRegex(religionId) {
   const religionPatterns = {
     'christianity': /christian|christianity|catholic|protestant|orthodox|công giáo|thiên chúa giáo|cơ đốc/i,
@@ -378,79 +535,46 @@ function getReligionRegex(religionId) {
   return religionPatterns[religionId];
 }
 
-/**
- * Timeframe check for historical figures
- */
 function isFigureInTimeframe(card, minYear, maxYear) {
   if (!card) return false;
-  if (card.universe === 'fictional') return true;
-
   const b = card.birth;
   const d = card.death;
-
-  // 1. Born in range
   if (b != null && b >= minYear && b <= maxYear) return true;
-
-  // 2. Died in range (active during range)
   if (d != null && d >= minYear && (b == null || b <= maxYear)) {
     if (b == null || (d - b <= 125)) return true;
   }
-
-  // 3. Living contemporary
   if (d == null && b != null && b <= maxYear && (maxYear - b <= 115) && b >= minYear - 100) {
     return true;
   }
-
-  // 4. Major events in text
-  const textToScan = [
-    card.summary, card.summaryEn, card.summaryVi,
-    card.desc, card.descEn, card.descVi
-  ].filter(Boolean).join(' ');
-
-  const yearMatches = textToScan.match(/\b(1\d{3}|20[0-2]\d)\b/g);
-  if (yearMatches) {
-    for (const ym of yearMatches) {
-      const yr = Number(ym);
-      if (yr >= minYear && yr <= maxYear) return true;
-    }
-  }
-
   return false;
 }
 
-/**
- * Batch score multiple candidates efficiently
- */
-export function scoreCandidatesBatch(candidates, userInputs) {
-  const results = candidates.map(c => {
-    const evalResult = evaluateCandidateMatch(c, userInputs);
+export function scoreCandidatesBatch(candidates, userInputs, options = {}) {
+  return candidates.map(c => {
+    const evalResult = evaluateCandidateMatch(c, userInputs, options);
     return {
       ...c,
       _eval: evalResult,
-      score: evalResult.score,
-      fameScore: evalResult.fameScore ?? computeFameScore(c),
-      combinedScore: evalResult.combinedScore ?? evalResult.score,
+      matchScore: evalResult.matchScore,
+      score: evalResult.matchScore,
+      fameFactor: evalResult.fameFactor,
+      fameScore: evalResult.fameScore,
+      finalRankScore: evalResult.finalRankScore,
+      combinedScore: evalResult.combinedScore,
       tier: evalResult.tier,
       matchedCriteria: evalResult.matchedCriteria,
-      hobbyMatch: evalResult.hobbyMatch
+      hobbyMatch: evalResult.hobbyMatch,
+      eraType: evalResult.eraType,
+      eraConfidence: evalResult.eraConfidence
     };
   });
-  return results;
 }
 
 /**
- * Filter and sort candidates by score (highest first).
- * Smart Relaxation: if fewer than `minSurvivors` (default 25) unseen
- * characters pass strict filtering, backfill the remaining slots with the
- * highest partial-score unseen characters from the broader candidate/DB pool
- * instead of falling back to the small static OFFLINE pool.
- *
- * @param {Array} candidates - Primary candidate array
- * @param {Object} userInputs - Filter inputs
- * @param {number} [minSurvivors=25] - Minimum unseen candidates before smart backfill
- * @param {Object} [options={}] - Optional { excludeKeys: Set|Array, backfillPool: Array }
+ * Filter and rank candidates STRICTLY (never silently dropping active filters
+ * or reusing excludeKeys).
  */
-export function filterAndRankCandidates(candidates, userInputs, minSurvivors = 25, options = {}) {
+export function filterAndRankCandidates(candidates, userInputs, _minSurvivors = 0, options = {}) {
   const safeInputs = (userInputs && typeof userInputs === 'object') ? userInputs : {};
   const excludeSet = new Set();
   if (options && options.excludeKeys) {
@@ -467,73 +591,12 @@ export function filterAndRankCandidates(candidates, userInputs, minSurvivors = 2
   };
 
   const primaryList = Array.isArray(candidates) ? candidates.filter(c => c && typeof c === 'object') : [];
-  const scored = scoreCandidatesBatch(primaryList, safeInputs);
-  const passing = scored
-    .filter(c => c && c._eval?.pass && c._eval.score >= 30 && isUnseen(c))
-    .sort((a, b) => (b._eval?.score || 0) - (a._eval?.score || 0));
-
-  if (passing.length >= minSurvivors) {
-    return passing;
-  }
-
-  // Smart relaxation backfill from remaining primary pool + optional broader DB pool.
-  const usedKeys = new Set(passing.map(c => String(getKey(c))));
-  const result = [...passing];
-
-  const backfillCandidates = [];
-  for (const c of scored) {
-    const k = getKey(c);
-    if (k != null && k !== '' && !usedKeys.has(String(k)) && isUnseen(c)) {
-      backfillCandidates.push(c);
-    }
-  }
-
-  if (options && Array.isArray(options.backfillPool) && options.backfillPool.length) {
-    const extraClean = options.backfillPool.filter(c => c && typeof c === 'object');
-    const extraScored = scoreCandidatesBatch(extraClean, safeInputs);
-    for (const c of extraScored) {
-      const k = getKey(c);
-      if (k != null && k !== '' && !usedKeys.has(String(k)) && isUnseen(c)) {
-        backfillCandidates.push(c);
-      }
-    }
-  }
-
-  // Sort backfill by partial match score (even below strict cutoff) descending.
-  backfillCandidates.sort((a, b) => (b._eval?.score || b.score || 0) - (a._eval?.score || a.score || 0));
-
-  for (const c of backfillCandidates) {
-    if (result.length >= minSurvivors) break;
-    const rawKey = getKey(c);
-    if (rawKey == null || rawKey === '') continue;
-    const k = String(rawKey);
-    if (usedKeys.has(k)) continue;
-    usedKeys.add(k);
-    if (c._eval && c._eval.isCountryMismatch) {
-      const cappedScore = Math.min(40, Math.max(0, Number(c._eval.score || c.score) || 35));
-      result.push({
-        ...c,
-        score: cappedScore,
-        isCrossCountryBackfill: true,
-        matchLabel: 'Khác quốc gia (gợi ý mở rộng)',
-        _eval: {
-          ...c._eval,
-          score: cappedScore,
-          isCrossCountryBackfill: true,
-          matchLabel: 'Khác quốc gia (gợi ý mở rộng)'
-        }
-      });
-    } else {
-      result.push(c);
-    }
-  }
-
-  return result.sort((a, b) => (b._eval?.score || 0) - (a._eval?.score || 0));
+  const scored = scoreCandidatesBatch(primaryList, safeInputs, options);
+  return scored
+    .filter(c => c && c._eval && c._eval.pass && isUnseen(c))
+    .sort((a, b) => (b._eval.finalRankScore || 0) - (a._eval.finalRankScore || 0));
 }
 
-/**
- * Canonical candidate key used for owned/anti-duplicate lookup.
- */
 export function getCandidateSelectionKey(candidate) {
   if (!candidate || typeof candidate !== 'object') return '';
   if (candidate.char_key) return String(candidate.char_key).toLowerCase().trim();
@@ -542,14 +605,8 @@ export function getCandidateSelectionKey(candidate) {
   return String(candidate.name || candidate.title || '').toLowerCase().trim();
 }
 
-/**
- * Purposeful Squared-Match + Anti-Duplicate Candidate Weighting:
- *   matchWeight = Math.pow(Math.max(10, candidate.score || 50), 2)
- *   dupPenalty  = isOwned ? Math.max(0.25, 1 - antiDupReduction) : 1.0
- *   finalWeight = matchWeight * dupPenalty
- */
 export function computeCandidateSelectionWeight(candidate, { ownedKeys = null, antiDupReduction = 0 } = {}) {
-  const score = Math.max(10, Number(candidate?.score) || 50);
+  const score = Math.max(10, Number(candidate?.finalRankScore ?? candidate?.score) || 50);
   const matchWeight = Math.pow(score, 2);
 
   let isOwned = false;

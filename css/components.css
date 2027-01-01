@@ -2010,11 +2010,7 @@ dialog::backdrop {
   gap: 6px;
   padding: 10px 20px 0;
   overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.admin-tabs::-webkit-scrollbar {
-  display: none;
+  scrollbar-width: thin;
 }
 
 .admin-tab {
@@ -4844,15 +4840,11 @@ dialog:not([open]) {
   align-items: center;
   gap: 4px;
   overflow-x: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
   padding: 4px 2px;
   max-width: 100%;
   flex: 1 1 auto;
   justify-content: center;
-}
-
-.spa-nav::-webkit-scrollbar {
-  display: none;
 }
 
 .spa-tab {
@@ -5931,4 +5923,599 @@ body.low-fx .companion-bot .bot-fab-btn {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ==========================================================================
+   Master Upgrade v2.1 — "Khối Nâng Cấp" (Lv.1–10) & Level Lock Badges
+   ========================================================================== */
+.pull-upgrade {
+  background: linear-gradient(135deg, #3b82f6, #6366f1);
+  color: #ffffff;
+  font-size: 0.98rem;
+  padding: 12px 20px;
+}
+
+.upgrade-block-dlg {
+  max-width: 680px;
+  width: min(94vw, 680px);
+}
+
+.upgrade-block-body {
+  max-height: 75vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.upgrade-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.upgrade-section {
+  background: var(--panel2);
+  border: 2px solid var(--line);
+  border-radius: var(--border-radius-md);
+  padding: 12px 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.upgrade-section.is-locked {
+  opacity: 0.68;
+}
+
+.upgrade-sec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.upgrade-sec-head h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.upgrade-pill {
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1.5px solid var(--line);
+}
+
+.upgrade-progress-bar {
+  width: 100%;
+  height: 10px;
+  background: var(--panel);
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.upgrade-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #ffd700);
+  transition: width 0.25s ease;
+}
+
+.upgrade-req-line {
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin: 4px 0 10px;
+  line-height: 1.35;
+}
+
+.upgrade-btn-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.upgrade-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.upgrade-toggle-label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  box-shadow: none;
+}
+
+.detail-weights-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.detail-weight-row {
+  display: grid;
+  grid-template-columns: 120px 1fr 48px;
+  gap: 8px;
+  align-items: center;
+  font-size: 0.84rem;
+}
+
+.detail-weight-pct {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-locked-row {
+  opacity: 0.58;
+  filter: grayscale(0.35);
+}
+
+.lock-lv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1.5px solid #f59e0b;
+  color: #fbbf24;
+  white-space: nowrap;
+}
+
+[data-theme="light"] .lock-lv-badge {
+  color: #92400e;
+  background: rgba(254, 243, 199, 0.95);
+}
+
+.inline-btn-lock {
+  margin-left: 4px;
+}
+
+.pull-10x.is-level-locked {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Topbar Circular Level Progress Ring (#btnOpenUpgrade) */
+.topbar-upgrade-ring {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel2);
+  border: 1.5px solid var(--line);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.topbar-upgrade-ring:hover {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
+}
+
+.topbar-upgrade-ring.is-max .upgrade-ring-fg {
+  stroke: #ffd700;
+}
+
+.upgrade-ring-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.upgrade-ring-bg {
+  stroke: rgba(148, 163, 184, 0.28);
+}
+
+.upgrade-ring-fg {
+  stroke: #38bdf8;
+  transition: stroke-dashoffset 0.3s ease, stroke 0.3s ease;
+}
+
+.upgrade-ring-label {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  font-family: var(--font-head);
+  color: var(--ink-contrast);
+  pointer-events: none;
+}
+
+.upgrade-ring-label small {
+  font-size: 0.56rem;
+  font-weight: 700;
+  opacity: 0.8;
+  letter-spacing: 0.02em;
+}
+
+.upgrade-ring-label b {
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+
+.upgrade-preview-card {
+  background: var(--panel);
+  border: 2px solid var(--line);
+  border-radius: var(--border-radius-sm);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.upgrade-preview-card.is-max {
+  border-color: #ffd700;
+  background: rgba(255, 215, 0, 0.12);
+}
+
+.upgrade-preview-title {
+  font-weight: 800;
+  font-size: 0.88rem;
+  margin-bottom: 4px;
+}
+
+.upgrade-preview-perk {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #38bdf8;
+  margin-bottom: 4px;
+}
+
+[data-theme="light"] .upgrade-preview-perk {
+  color: #0369a1;
+}
+
+.upgrade-req-line strong.is-met {
+  color: #4ade80;
+}
+
+.upgrade-forge-link-sec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   GLOBAL UI VIBE UNIFICATION: ALL FORM CONTROLS + SCROLLBARS
+   Crisp Cyan / Indigo-Slate Palette (with Light Theme readability)
+   ========================================================================== */
+
+/* 1. Unified Inputs, Textareas & Selects */
+[data-theme="dark"] input[type="text"],
+[data-theme="dark"] input[type="number"],
+[data-theme="dark"] input[type="search"],
+[data-theme="dark"] input[type="password"],
+[data-theme="dark"] input[type="url"],
+[data-theme="dark"] input:not([type]),
+[data-theme="dark"] textarea,
+[data-theme="dark"] select {
+  background-color: #0f1424 !important;
+  color: #f1f5f9 !important;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 10px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme="light"] input[type="text"],
+[data-theme="light"] input[type="number"],
+[data-theme="light"] input[type="search"],
+[data-theme="light"] input[type="password"],
+[data-theme="light"] input[type="url"],
+[data-theme="light"] input:not([type]),
+[data-theme="light"] textarea,
+[data-theme="light"] select {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+  border: 1.5px solid rgba(100, 116, 139, 0.35);
+  border-radius: 10px;
+}
+
+input[type="text"]::placeholder,
+input[type="number"]::placeholder,
+input[type="search"]::placeholder,
+input[type="password"]::placeholder,
+input[type="url"]::placeholder,
+input:not([type])::placeholder,
+textarea::placeholder {
+  color: rgba(148, 163, 184, 0.7);
+}
+
+input[type="text"]:focus,
+input[type="number"]:focus,
+input[type="search"]:focus,
+input[type="password"]:focus,
+input[type="url"]:focus,
+input:not([type]):focus,
+textarea:focus,
+select:focus {
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22), 0 0 10px rgba(99, 102, 241, 0.18) !important;
+  outline: none !important;
+}
+
+/* Native <select> options & optgroups */
+[data-theme="dark"] select option,
+[data-theme="dark"] select optgroup {
+  background-color: #0f1424;
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] select optgroup {
+  color: #38bdf8;
+  font-weight: 700;
+}
+
+[data-theme="light"] select option,
+[data-theme="light"] select optgroup {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+/* Hide stark white default up/down number spinners */
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* 2. Unified Range Sliders (Era dual-range, 6 Detail Mode sliders, volume, etc.) */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 22px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #0f1424;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #0f1424;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+input[type="range"]::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: #38bdf8;
+}
+
+[data-theme="light"] input[type="range"]::-webkit-slider-runnable-track,
+[data-theme="light"] input[type="range"]::-moz-range-track {
+  background: #cbd5e1;
+  border-color: rgba(100, 116, 139, 0.35);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: #38bdf8;
+  border: 2px solid #0f172a;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+  cursor: grab;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover,
+input[type="range"]:focus::-webkit-slider-thumb {
+  transform: scale(1.14);
+  background: #7dd3fc;
+  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.32), 0 0 10px rgba(56, 189, 248, 0.55);
+}
+
+input[type="range"]::-webkit-slider-thumb:active {
+  cursor: grabbing;
+}
+
+input[type="range"]::-moz-range-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #38bdf8;
+  border: 2px solid #0f172a;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+  cursor: grab;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+}
+
+input[type="range"]::-moz-range-thumb:hover,
+input[type="range"]:focus::-moz-range-thumb {
+  transform: scale(1.14);
+  background: #7dd3fc;
+  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.32), 0 0 10px rgba(56, 189, 248, 0.55);
+}
+
+input[type="range"]::-moz-range-thumb:active {
+  cursor: grabbing;
+}
+
+/* 3. Checkboxes, Radios & Color Pickers */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
+input[type="color"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: #0f1424;
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  border-radius: 10px;
+  padding: 2px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+input[type="color"]:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22);
+  outline: none;
+}
+
+[data-theme="light"] input[type="color"] {
+  background: #f8fafc;
+  border-color: rgba(100, 116, 139, 0.4);
+}
+
+input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 2px;
+}
+
+input[type="color"]::-webkit-color-swatch {
+  border: none;
+  border-radius: 6px;
+}
+
+input[type="color"]::-moz-color-swatch {
+  border: none;
+  border-radius: 6px;
+}
+
+/* 4. Single Scrollbar per Modal / Dialog (No Double Scroll, No Locked Scroll) */
+/* Outer <dialog> shells with a dedicated scrollable inner body */
+#upgradeBlockDlg,
+#settingsDlg,
+#questDlg,
+#skillTreeDlg,
+#adminPoolDlg,
+#multiPullDlg {
+  overflow: hidden !important;
+}
+
+#upgradeBlockDlg[open],
+#settingsDlg[open],
+#questDlg[open],
+#skillTreeDlg[open],
+#adminPoolDlg[open],
+#multiPullDlg[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#upgradeBlockDlg > .dhead,
+#settingsDlg > .dhead,
+#settingsDlg > .dfoot,
+#questDlg > .dhead,
+#questDlg > .pb-tabs,
+#skillTreeDlg > .dhead,
+#skillTreeDlg > .skill-status-strip,
+#multiPullDlg > .dhead,
+#multiPullDlg > #multiPullNote,
+#multiPullDlg > .dfoot {
+  flex-shrink: 0;
+}
+
+/* Scrollable inner body containers with bounded max-height */
+.upgrade-block-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(86vh - 110px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.settings-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(86vh - 170px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+.admin-pool-body {
+  max-height: calc(86vh - 120px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+#questTabContent,
+.pb-tab-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(86vh - 160px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+#skillBranchesGrid {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(86vh - 180px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+#multiPullGrid {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(90vh - 190px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+/* Dialogs without a separate inner scrolling wrapper scroll on the dialog itself */
+#giftCodeDlg,
+#profileDlg,
+#expDlg,
+#aiErrorDlg,
+#storyCloseConfirmDlg,
+#charmConfirmDlg,
+#clashConfirmDlg {
+  overflow-y: auto;
+  overflow-x: hidden;
+  max-height: 90vh;
 }

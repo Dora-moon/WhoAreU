@@ -129,8 +129,30 @@ export class GachaController {
     this.lastInput = null;
     this.onOpenShop = null;
     this.onPhaseBUiUpdate = null;
+    this.companionBotView = null;
+    this._autoSpinLock = false;
+    this._autoSpinTimer = null;
 
     this.init();
+  }
+
+  getEffectiveSpinCost(baseCost = 130) {
+    const up = this.userProfileModel && this.userProfileModel.upgradeModel;
+    if (up && typeof up.getSpinCost === 'function') {
+      return up.getSpinCost(baseCost);
+    }
+    const lv = this.userProfileModel && this.userProfileModel.upgrade ? Number(this.userProfileModel.upgrade.level) || 1 : 1;
+    return lv >= 2 ? Math.max(1, Math.round(baseCost * 0.97)) : baseCost;
+  }
+
+  _logToLumi(entry) {
+    if (this.companionBotView && typeof this.companionBotView.appendSpinLog === 'function') {
+      this.companionBotView.appendSpinLog(entry);
+    }
+    const up = this.userProfileModel && this.userProfileModel.upgradeModel;
+    if (up && typeof up.addToAutoLog === 'function') {
+      up.addToAutoLog(entry);
+    }
   }
 
   init() {
@@ -142,6 +164,103 @@ export class GachaController {
     }
     this.renderInitialPity();
     this.renderIdleWheel();
+    this.resumeAutoSpinIfActive();
+  }
+
+  // -------------------------------------------------------------------------
+  // Auto-Spin Execution (Lv.8+)
+  // Runs while the app tab is open using persisted `autoActiveUntil` and
+  // an execution lock (`_autoSpinLock`) preventing duplicate concurrent spins.
+  // Uses exact same Gem cost & spin logic as normal 1X spin.
+  // Stops automatically when Gems run out or session expires.
+  // -------------------------------------------------------------------------
+  getAutoSpinIntervalMs() {
+    const up = this.userProfileModel && this.userProfileModel.upgradeModel;
+    if (up && typeof up.getAutoSpinIntervalMs === 'function') {
+      return up.getAutoSpinIntervalMs();
+    }
+    return 60000;
+  }
+
+  isAutoSpinActive() {
+    const up = this.userProfileModel && this.userProfileModel.upgradeModel;
+    if (!up || typeof up.getAutoTicketState !== 'function') return false;
+    return up.isAutoSpinSystemUnlocked() && up.getAutoTicketState().isActive;
+  }
+
+  startAutoSpinTimer() {
+    this.stopAutoSpinTimer();
+    const intervalMs = this.getAutoSpinIntervalMs();
+    this._autoSpinTimer = setInterval(() => {
+      this.runAutoSpinTick().catch(() => {});
+    }, intervalMs);
+  }
+
+  stopAutoSpinTimer() {
+    if (this._autoSpinTimer) {
+      clearInterval(this._autoSpinTimer);
+      this._autoSpinTimer = null;
+    }
+  }
+
+  stopAutoSpin(reason = 'stopped', message = '') {
+    this.stopAutoSpinTimer();
+    const up = this.userProfileModel && this.userProfileModel.upgradeModel;
+    if (up && typeof up.deactivateAutoTicket === 'function') {
+      up.deactivateAutoTicket();
+    }
+    const msg = message || `Auto-Spin stopped (${reason}).`;
+    this._logToLumi({
+      ts: Date.now(),
+      type: 'auto_stopped',
+      reason,
+      message: msg
+    });
+    if (this.cardView && typeof this.cardView.toast === 'function') {
+      this.cardView.toast(`⏸ ${msg}`);
+    }
+    return { stopped: true, reason, message: msg };
+  }
+
+  resumeAutoSpinIfActive() {
+    if (this.isAutoSpinActive()) {
+      this.startAutoSpinTimer();
+      return true;
+    }
+    return false;
+  }
+
+  async runAutoSpinTick() {
+    // Execution lock prevents duplicate concurrent Auto-Spin pulls
+    if (this._autoSpinLock || this.isBusy) {
+      return { skipped: true, reason: 'locked' };
+    }
+
+    const up = this.userProfileModel && this.userProfileModel.upgradeModel;
+    if (!up || !up.isAutoSpinSystemUnlocked()) {
+      return this.stopAutoSpin('level_locked', 'Auto-Spin requires Level 8+.');
+    }
+
+    const state = up.getAutoTicketState();
+    if (!state.isActive) {
+      return this.stopAutoSpin('session_expired', 'Auto-Spin session expired.');
+    }
+
+    const spinCost = this.getEffectiveSpinCost(130);
+    if (this.userProfileModel.getGems() < spinCost) {
+      return this.stopAutoSpin('out_of_gems', `Auto-Spin stopped: ran out of Gems (need ${spinCost}).`);
+    }
+
+    this._autoSpinLock = true;
+    try {
+      const res = await this.handlePull({ isAuto: true, skipAnimation: true });
+      if (res && res.reason === 'not_enough_gems') {
+        this.stopAutoSpin('out_of_gems', `Auto-Spin stopped: ran out of Gems (need ${spinCost}).`);
+      }
+      return res;
+    } finally {
+      this._autoSpinLock = false;
+    }
   }
 
   renderInitialPity() {
@@ -160,42 +279,43 @@ export class GachaController {
     this.rouletteView.renderTrack(idleCards);
   }
 
-  async handlePull() {
-    if (this.isBusy) return;
+  async handlePull(options = {}) {
+    if (this.isBusy) return { blocked: true, reason: 'busy' };
 
-    const spinCost = 130;
+    const isAuto = Boolean(options && options.isAuto);
+    const skipAnimation = Boolean((options && options.skipAnimation) || isAuto);
+    const spinCost = this.getEffectiveSpinCost(130);
+    const t = (k, v) => this.userProfileModel.t(k, v);
+
     if (this.userProfileModel.getGems() < spinCost) {
-      this.cardView.toast(this.userProfileModel.t('notEnoughGems', { cost: spinCost }));
-      return;
+      this.cardView.toast(t('notEnoughGems', { cost: spinCost }));
+      if (isAuto) {
+        this._logToLumi({
+          ts: Date.now(),
+          type: 'auto_stopped',
+          reason: 'out_of_gems',
+          message: `Auto-Spin stopped: insufficient Gems (need ${spinCost}).`
+        });
+      }
+      return { blocked: true, reason: 'not_enough_gems', cost: spinCost };
     }
 
     this.isBusy = true;
     this.audioView.init();
-    this.cardView.hideResultCard();
+    if (!skipAnimation) this.cardView.hideResultCard();
     if (this.cardView && typeof this.cardView.primeCustomAudio === 'function') {
       this.cardView.primeCustomAudio();
     }
 
-    // Deduct gems, increment spin counter, consume luck buff & track quests
-    this.userProfileModel.deductGems(spinCost);
-    this.userProfileModel.incrementTotalSpins(1);
-    if (typeof this.userProfileModel.consumeLuckBuffSpins === 'function') {
-      this.userProfileModel.consumeLuckBuffSpins(1);
-    }
-    if (typeof this.userProfileModel.trackQuestEvent === 'function') {
-      this.userProfileModel.trackQuestEvent('spin', 1);
-    }
-    this.cardView.updateGemsBadge(this.userProfileModel.getGems());
-    if (typeof this.onPhaseBUiUpdate === 'function') this.onPhaseBUiUpdate();
-
-    const t = (k, v) => this.userProfileModel.t(k, v);
-
     try {
       this.rouletteView.setPulling(true);
-      this.storyController.hideStory();
+      if (!skipAnimation) this.storyController.hideStory();
       this.currentCard = null;
 
-      const inp = this.userProfileModel.getInputs();
+      // Apply Effective Input Gating (Lv.1-10) so locked filters are never silently used.
+      const inp = typeof this.userProfileModel.getEffectiveInputs === 'function'
+        ? this.userProfileModel.getEffectiveInputs()
+        : this.userProfileModel.getInputs();
       this.lastInput = inp;
 
       // Evaluate SECRET_RECIPES UNCONDITIONALLY on every 1X spin BEFORE
@@ -213,10 +333,8 @@ export class GachaController {
       let isLiveWikipedia = true;
 
       try {
-        // Use instant spin candidates (pre-fetched, scored, 20 cards with resolved images)
         pool = await this.wikipediaModel.getInstantSpinCandidates(inp, 20);
-        // If pool is empty or too small, fall back to full fetchPool
-        if (pool.length < 20) {
+        if (pool.length < 1 && typeof this.wikipediaModel.fetchPool === 'function') {
           const livePool = await this.wikipediaModel.fetchPool(inp);
           if (Array.isArray(livePool) && livePool.length > pool.length) {
             pool = livePool;
@@ -226,22 +344,43 @@ export class GachaController {
         isLiveWikipedia = false;
       }
 
-      if (pool.length < 24) {
-        const existingNames = new Set(pool.map(c => c.name));
-        const minYear = inp.selectedMinYear || this.userProfileModel.getBirthYear();
-        this.wikipediaModel.offlinePool(minYear, 2026, inp.universe || 'historical').forEach(c => {
-          if (!existingNames.has(c.name) && this.wikipediaModel.isFigureInTimeframe(c, minYear, 2026)) {
-            c.selectedMinYear = minYear;
-            pool.push(c);
-          }
+      // Insufficient Pool Rule (Phase 2):
+      // Do NOT deduct Gems/tickets, drop active filters, alter rarity, or reuse excludeKeys.
+      const minPoolSize = options && Number.isFinite(Number(options.minPoolSize)) ? Number(options.minPoolSize) : 1;
+      if (!secretWinner && pool.length < minPoolSize) {
+        this.cardView.toast(t('notEnoughCharacters', { n: pool.length, min: minPoolSize }));
+        this._logToLumi({
+          ts: Date.now(),
+          type: 'insufficient_pool',
+          count: 1,
+          available: pool.length,
+          required: minPoolSize,
+          message: `Insufficient pool (${pool.length}/${minPoolSize}) — no Gems deducted.`
         });
+        return { blocked: true, reason: 'insufficient_pool', available: pool.length, required: minPoolSize };
       }
+
+      // Deduct Gems ONLY after pool validation succeeds.
+      const deducted = this.userProfileModel.deductGems(spinCost);
+      if (!deducted) {
+        this.cardView.toast(t('notEnoughGems', { cost: spinCost }));
+        return { blocked: true, reason: 'gem_deduction_failed', cost: spinCost };
+      }
+      this.userProfileModel.incrementTotalSpins(1);
+      if (typeof this.userProfileModel.consumeLuckBuffSpins === 'function') {
+        this.userProfileModel.consumeLuckBuffSpins(1);
+      }
+      if (typeof this.userProfileModel.trackQuestEvent === 'function') {
+        this.userProfileModel.trackQuestEvent('spin', 1);
+      }
+      this.cardView.updateGemsBadge(this.userProfileModel.getGems());
+      if (typeof this.onPhaseBUiUpdate === 'function') this.onPhaseBUiUpdate();
 
       this.lastPool = pool;
 
-      // Score all candidates (already pre-scored from getInstantSpinCandidates, but ensure all have scores)
+      // Score all candidates (already pre-scored from getInstantSpinCandidates, ensure all have scores)
       pool.forEach(c => {
-        if (!c.score) {
+        if (c.score == null) {
           const sc = this.wikipediaModel.score(c, inp);
           c.score = sc.total;
           c.parts = sc.parts;
@@ -256,31 +395,28 @@ export class GachaController {
         true
       );
 
-      await new Promise(r => setTimeout(r, 450));
-
       // Build the 80-card wheel strip
       const forceRare = this.gachaModel.isPityGuaranteed();
-      let { list, winner } = this.gachaModel.buildWheel(pool, forceRare);
+      let { list, winner } = pool.length > 0
+        ? this.gachaModel.buildWheel(pool, forceRare)
+        : { list: [secretWinner], winner: secretWinner };
 
-      // Override winner directly with matched Secret/Limit card
       if (secretWinner) {
         winner = secretWinner;
-        list[WIN_INDEX] = secretWinner;
+        if (list.length > WIN_INDEX) list[WIN_INDEX] = secretWinner;
       }
 
-      this.rouletteView.renderTrack(list);
-      this.rouletteView.setStatus(t('st_spin'), true);
+      if (!skipAnimation) {
+        await new Promise(r => setTimeout(r, 450));
+        this.rouletteView.renderTrack(list);
+        this.rouletteView.setStatus(t('st_spin'), true);
+        await this.rouletteView.spinTo(WIN_INDEX, progress => {
+          this.audioView.tick(progress);
+        });
+        this.rouletteView.highlightWinner(WIN_INDEX);
+      }
 
-      // Run decelerating roll animation
-      await this.rouletteView.spinTo(WIN_INDEX, progress => {
-        this.audioView.tick(progress);
-      });
-
-      // Mark winner on track
-      this.rouletteView.highlightWinner(WIN_INDEX);
-
-      // Immediately play Mythic/Limit customAudio right as the winning frame lands
-      if (winner && winner.customAudio && this.cardView && typeof this.cardView.playCustomAudio === 'function') {
+      if (!skipAnimation && winner && winner.customAudio && this.cardView && typeof this.cardView.playCustomAudio === 'function') {
         this.cardView.playCustomAudio(winner.customAudio, this.userProfileModel.lang === 'vi');
       }
 
@@ -289,6 +425,18 @@ export class GachaController {
       if (this.userProfileModel && typeof this.userProfileModel.recordPullStats === 'function') {
         this.userProfileModel.recordPullStats(winner);
       }
+
+      // Pipe spin update to Lumi Companion Bot spin log (available Lv.1+)
+      this._logToLumi({
+        ts: Date.now(),
+        type: isAuto ? 'auto_pull' : 'pull',
+        name: winner.name,
+        tier: winner.tier || 'common',
+        score: winner.matchScore ?? winner.score ?? 0,
+        isLimit: Boolean(winner.isLimitCard || winner.isSecretRecipe),
+        cost: spinCost
+      });
+
       if (this.companionBotView && (winner.tier === 'rare' || winner.tier === 'myth')) {
         if (typeof this.companionBotView.handleGameEvent === 'function') {
           this.companionBotView.handleGameEvent(
@@ -301,44 +449,45 @@ export class GachaController {
       }
       this.renderInitialPity();
 
-      // Badges trigger for 1X spin
       if (this.userProfileModel && typeof this.userProfileModel.checkAndUnlockBadges === 'function') {
         this.userProfileModel.checkAndUnlockBadges('spin', { card: winner, tier: winner.tier, score: winner.score });
       }
 
-      // Trigger audio fanfare and screen effects
-      this.audioView.win(winner.tier);
-      if (winner.tier !== 'common') {
-        const colors = winner.tier === 'myth'
-          ? ['#ff007f', '#ffd700', '#00f3ff', '#ffffff']
-          : winner.tier === 'rare'
-            ? ['#ffd700', '#eb4b4b', '#fff', '#ff9d00']
-            : ['#d32ce6', '#8847ff', '#ff007f', '#fff'];
-        this.cardView.confetti(winner.tier === 'myth' ? 320 : winner.tier === 'rare' ? 260 : 130, colors);
+      if (!skipAnimation) {
+        this.audioView.win(winner.tier);
+        if (winner.tier !== 'common') {
+          const colors = winner.tier === 'myth'
+            ? ['#ff007f', '#ffd700', '#00f3ff', '#ffffff']
+            : winner.tier === 'rare'
+              ? ['#ffd700', '#eb4b4b', '#fff', '#ff9d00']
+              : ['#d32ce6', '#8847ff', '#ff007f', '#fff'];
+          this.cardView.confetti(winner.tier === 'myth' ? 320 : winner.tier === 'rare' ? 260 : 130, colors);
+        }
+        this.rouletteView.triggerScreenEffects(winner.tier);
       }
-      this.rouletteView.triggerScreenEffects(winner.tier);
 
       this.currentCard = winner;
       winner.recipe_filters = this._snapshotRecipeFilters(inp);
       if (winner.recipe_note === undefined) winner.recipe_note = '';
-      // Persist every 1X pull (including img / img_url) to user_cards identically to 10X pulls
       this._savePullsToInventory([winner], inp);
-      await new Promise(r => setTimeout(r, 500));
 
-      // Pre-calculate clean Wikipedia dossier
+      if (!skipAnimation) {
+        await new Promise(r => setTimeout(r, 500));
+      }
+
       winner.dossier = this.wikipediaModel.buildDossier(winner, this.userProfileModel.lang, this.userProfileModel);
-
-      // Show result card (autoPlayAudio: true ONLY on winning 1X reveal)
-      this.cardView.showResultCard(winner, this.userProfileModel, {
-        autoPlayAudio: Boolean(winner.customAudio),
-        animateReveal: true
-      });
+      if (!skipAnimation) {
+        this.cardView.showResultCard(winner, this.userProfileModel, {
+          autoPlayAudio: Boolean(winner.customAudio),
+          animateReveal: true
+        });
+      }
       this.storyController.setCurrentCard(winner, inp);
-
-      this.rouletteView.setStatus(t('st_idle'), false);
+      return { success: true, winner, cost: spinCost, isAuto };
     } catch (err) {
       console.error('[GachaController] Single pull failed:', err);
       this.cardView.toast(t('llmFail') || 'Pull failed');
+      return { success: false, error: err && err.message ? err.message : 'pull_failed' };
     } finally {
       this.rouletteView.setStatus(t('st_idle'), false);
       this.rouletteView.setPulling(false);
@@ -365,12 +514,6 @@ export class GachaController {
       return { blocked: true, reason: 'no_ticket' };
     }
 
-    // Consume 1 ticket immediately (no Gems deducted on spin)
-    this.userProfileModel.consumeTicketX10();
-    if (typeof this.userProfileModel.checkAndUnlockBadges === 'function') {
-      this.userProfileModel.checkAndUnlockBadges('ticket_x10');
-    }
-
     this.isBusy = true;
     this.audioView.init();
     this.cardView.hideResultCard();
@@ -378,23 +521,14 @@ export class GachaController {
       this.cardView.primeCustomAudio();
     }
 
-    // Increment spin counter, consume luck buff & track quests
-    this.userProfileModel.incrementTotalSpins(count);
-    if (typeof this.userProfileModel.consumeLuckBuffSpins === 'function') {
-      this.userProfileModel.consumeLuckBuffSpins(count);
-    }
-    if (typeof this.userProfileModel.trackQuestEvent === 'function') {
-      this.userProfileModel.trackQuestEvent('spin', count);
-    }
-    this.cardView.updateGemsBadge(this.userProfileModel.getGems());
-    if (typeof this.onPhaseBUiUpdate === 'function') this.onPhaseBUiUpdate();
-
     try {
       this.rouletteView.setPulling(true);
       this.storyController.hideStory();
       this.currentCard = null;
 
-      const inp = this.userProfileModel.getInputs();
+      const inp = typeof this.userProfileModel.getEffectiveInputs === 'function'
+        ? this.userProfileModel.getEffectiveInputs()
+        : this.userProfileModel.getInputs();
       this.lastInput = inp;
 
       this.rouletteView.setStatus(t('st_search'), true);
@@ -403,36 +537,74 @@ export class GachaController {
       let isLiveWikipedia = true;
 
       try {
-        // Use instant spin candidates (pre-fetched, scored, 20 cards with resolved images)
-        pool = await this.wikipediaModel.getInstantSpinCandidates(inp, 20);
-        // If pool is empty or too small, fall back to full fetchPool
-        if (pool.length < 30) {
-          pool = await this.wikipediaModel.fetchPool(inp);
+        pool = await this.wikipediaModel.getInstantSpinCandidates(inp, Math.max(20, count));
+        if (pool.length < count && typeof this.wikipediaModel.fetchPool === 'function') {
+          const livePool = await this.wikipediaModel.fetchPool(inp);
+          if (Array.isArray(livePool) && livePool.length > pool.length) {
+            pool = livePool;
+          }
         }
       } catch (err) {
         isLiveWikipedia = false;
       }
 
-      if (pool.length < 24) {
-        const existingNames = new Set(pool.map(c => c.name));
-        const minYear = inp.selectedMinYear || this.userProfileModel.getBirthYear();
-        this.wikipediaModel.offlinePool(minYear, 2026, inp.universe || 'historical').forEach(c => {
-          if (!existingNames.has(c.name) && this.wikipediaModel.isFigureInTimeframe(c, minYear, 2026)) {
-            c.selectedMinYear = minYear;
-            pool.push(c);
-          }
+      // Insufficient Pool Rule (Phase 2):
+      // Do NOT silently drop active filters, alter rarity, reuse excludeKeys,
+      // or deduct Gems/tickets when pool cannot supply `count` valid characters.
+      const uniqueCount = new Set(
+        (Array.isArray(pool) ? pool : [])
+          .filter(c => c && typeof c === 'object')
+          .map(c => c.char_key ?? c.pageid ?? c.name)
+          .filter(k => k != null)
+      ).size;
+
+      if (uniqueCount < count) {
+        this.cardView.toast(t('notEnoughCharacters10x', { n: uniqueCount, min: count }));
+        this._logToLumi({
+          ts: Date.now(),
+          type: 'insufficient_pool',
+          count,
+          available: uniqueCount,
+          required: count,
+          message: `Insufficient pool for ${count}X (${uniqueCount}/${count}) — no ticket/Gems deducted.`
         });
+        return { blocked: true, reason: 'insufficient_pool', available: uniqueCount, required: count };
       }
 
       this.lastPool = pool;
 
       // Score all candidates
       pool.forEach(c => {
-        const sc = this.wikipediaModel.score(c, inp);
-        c.score = sc.total;
-        c.parts = sc.parts;
-        c.tier = sc.tier;
+        if (c.score == null) {
+          const sc = this.wikipediaModel.score(c, inp);
+          c.score = sc.total;
+          c.parts = sc.parts;
+          c.tier = sc.tier;
+        }
       });
+
+      // Execute multi pulls — returns insufficientPool if unique candidates run dry
+      const multiRes = this.gachaModel.buildMultiPulls(pool, count);
+      if (multiRes.insufficientPool) {
+        this.cardView.toast(t('notEnoughCharacters10x', { n: multiRes.available, min: count }));
+        return { blocked: true, reason: 'insufficient_pool', available: multiRes.available, required: count };
+      }
+      const { pulls, bestCard } = multiRes;
+
+      // Consume 1 ticket & increment totalSpins (+10) ONLY AFTER pool validation & draw succeed
+      this.userProfileModel.consumeTicketX10();
+      if (typeof this.userProfileModel.checkAndUnlockBadges === 'function') {
+        this.userProfileModel.checkAndUnlockBadges('ticket_x10');
+      }
+      this.userProfileModel.incrementTotalSpins(count);
+      if (typeof this.userProfileModel.consumeLuckBuffSpins === 'function') {
+        this.userProfileModel.consumeLuckBuffSpins(count);
+      }
+      if (typeof this.userProfileModel.trackQuestEvent === 'function') {
+        this.userProfileModel.trackQuestEvent('spin', count);
+      }
+      this.cardView.updateGemsBadge(this.userProfileModel.getGems());
+      if (typeof this.onPhaseBUiUpdate === 'function') this.onPhaseBUiUpdate();
 
       this.rouletteView.setStatus(
         isLiveWikipedia ? t('st_found', { n: pool.length }) : t('st_offline'),
@@ -441,8 +613,6 @@ export class GachaController {
 
       await new Promise(r => setTimeout(r, 400));
 
-      // Execute multi pulls — bounded for loop + pity guarantee lives in GachaModel
-      const { pulls, bestCard } = this.gachaModel.buildMultiPulls(pool, count);
       this.renderInitialPity();
 
       // Persist ALL pulled cards to the Museum of Curiosities immediately.

@@ -21,12 +21,14 @@ export class ProfileView {
       uRoleCustom: this.$('#uRoleCustom'),
       skin: this.$('#skin'),
       tGender: this.$('#tGender'),
-      era: this.$('#eraYear') || this.$('#era'),
-      eraYear: this.$('#eraYear') || this.$('#era'),
+      era: this.$('#eraFromRange') || this.$('#eraYear') || this.$('#era'),
+      eraYear: this.$('#eraFromRange') || this.$('#eraYear') || this.$('#era'),
+      eraFrom: this.$('#eraFromRange') || this.$('#fEraFrom'),
+      eraTo: this.$('#eraToRange') || this.$('#fEraTo'),
       ethnicity: this.$('#ethnicity'),
       ethnicityCustom: this.$('#ethnicityCustom'),
       religion: this.$('#religion'),
-      year: this.$('#eraYear') || this.$('#year'),
+      year: this.$('#eraFromRange') || this.$('#eraYear') || this.$('#year'),
       country: this.$('#country'),
       countrySearch: this.$('#countrySearchInput'),
       trait: this.$('#trait'),
@@ -193,6 +195,74 @@ export class ProfileView {
         }
       }
     };
+
+    // Dual-Range Era Slider (Phase 2 replacement for single-handle Era slider)
+    // Replaces single handle with 2-way range: #fEraFrom + #fEraTo number inputs
+    // + paired number inputs with step="1", 500–2026 range.
+    // Era metadata tagged with eraType: 'real' | 'fictional' and eraConfidence: 'verified' | 'unknown'.
+    // Never fabricate a fictional character's birth year from the work's release date.
+    const eraMin = 500;
+    const eraMax = 2026;
+    const syncEraPair = (nextFrom, nextTo) => {
+      const f = Math.max(eraMin, Math.min(eraMax, Math.round(Number(nextFrom) || eraMin)));
+      const tVal = Math.max(eraMin, Math.min(eraMax, Math.round(Number(nextTo) || eraMax)));
+      const clampedFrom = Math.min(f, tVal);
+      const clampedTo = Math.max(f, tVal);
+      profileModel.setField('eraFrom', clampedFrom);
+      profileModel.setField('eraTo', clampedTo);
+      profileModel.setField('era', clampedFrom);
+      const elsFrom = [this.$('#eraFromRange'), this.$('#fEraFrom')].filter(Boolean);
+      const elsTo = [this.$('#eraToRange'), this.$('#fEraTo')].filter(Boolean);
+      elsFrom.forEach(el => { el.value = clampedFrom; });
+      elsTo.forEach(el => { el.value = clampedTo; });
+      const text = `${clampedFrom}–${clampedTo}`;
+      if (this.outputs.eraOut) this.outputs.eraOut.textContent = text;
+      if (this.labels.lblEra) {
+        this.labels.lblEra.innerHTML = `${L === 'vi' ? 'Mốc lịch sử: ' : 'Historical Era: '}<output id="eraOut">${text}</output>`;
+        this.outputs.eraOut = this.$('#eraOut');
+      }
+    };
+
+    const curEraFrom = Number(profileModel.getField('eraFrom'));
+    const curEraTo = Number(profileModel.getField('eraTo'));
+    const initFrom = Number.isFinite(curEraFrom) ? curEraFrom : eraMin;
+    const initTo = Number.isFinite(curEraTo) ? curEraTo : eraMax;
+
+    [this.$('#eraFromRange'), this.$('#fEraFrom')].filter(Boolean).forEach(el => {
+      el.min = eraMin;
+      el.max = eraMax;
+      el.step = 1;
+      el.value = initFrom;
+      el.oninput = () => syncEraPair(el.value, this.$('#fEraTo')?.value ?? initTo);
+      el.onchange = () => syncEraPair(el.value, this.$('#fEraTo')?.value ?? initTo);
+    });
+
+    [this.$('#eraToRange'), this.$('#fEraTo')].filter(Boolean).forEach(el => {
+      el.min = eraMin;
+      el.max = eraMax;
+      el.step = 1;
+      el.value = initTo;
+      el.oninput = () => syncEraPair(this.$('#fEraFrom')?.value ?? initFrom, el.value);
+      el.onchange = () => syncEraPair(this.$('#fEraFrom')?.value ?? initFrom, el.value);
+    });
+
+    // Era type & confidence tags (metadata)
+    const eraType = profileModel.getField('eraType') || 'real';
+    const eraConfidence = profileModel.getField('eraConfidence') || 'verified';
+    if (this.$('#eraTypeTag')) {
+      this.$('#eraTypeTag').dataset.type = eraType;
+      this.$('#eraTypeTag').dataset.confidence = eraConfidence;
+      this.$('#eraTypeTag').textContent = eraType;
+    }
+
+    const eraDisplay = `${initFrom}–${initTo}`;
+    if (this.outputs.eraOut) {
+      this.outputs.eraOut.textContent = eraDisplay;
+    }
+    if (this.labels.lblEra) {
+      this.labels.lblEra.innerHTML = `${L === 'vi' ? 'Mốc lịch sử: ' : 'Historical Era: '}<output id="eraOut">${eraDisplay}</output>`;
+      this.outputs.eraOut = this.$('#eraOut');
+    }
 
     // Story Tone selector
     if (this.toneSelect) {
@@ -559,6 +629,74 @@ export class ProfileView {
         this.$$('[data-roll]').forEach(b => this.spinDie(b));
         onRandomAll();
       };
+    }
+  }
+
+  /**
+   * Render crisp `🔒 Mở ở Lv.X` lock badges and disable locked filter rows
+   * (plus SPIN 10X button) for non-admin users until unlocked by level.
+   */
+  applyLevelLocks(upgradeModel, isServerAdmin = false, lang = 'vi') {
+    if (typeof document === 'undefined') return;
+    const lv = upgradeModel && typeof upgradeModel.getLevel === 'function'
+      ? upgradeModel.getLevel()
+      : 1;
+    const isVi = lang === 'vi';
+    const unlockAll = isServerAdmin === true;
+
+    const gates = [
+      { reqLv: 3, selector: '#eraDualRange', rowSelector: '#eraDualRange' },
+      { reqLv: 5, selector: '#trait', rowSelector: '#trait' },
+      { reqLv: 7, selector: '#ethnicity', rowSelector: '#ethnicity' },
+      { reqLv: 9, selector: '#religion', rowSelector: '#religion' },
+      { reqLv: 9, selector: '#skin', rowSelector: '#skin' }
+    ];
+
+    gates.forEach(({ reqLv, selector, rowSelector }) => {
+      const target = this.$(selector);
+      if (!target) return;
+      const card = target.closest('.target-card') || target.parentElement;
+      if (!card) return;
+      const locked = !unlockAll && lv < reqLv;
+      card.classList.toggle('filter-locked-row', locked);
+
+      // Disable inputs inside locked card
+      card.querySelectorAll('input, select, textarea, button[data-roll], button[data-lock]').forEach(el => {
+        el.disabled = locked;
+      });
+
+      let badge = card.querySelector('.lock-lv-badge');
+      if (locked) {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'lock-lv-badge';
+          const head = card.querySelector('.tfh');
+          if (head) head.appendChild(badge);
+          else card.prepend(badge);
+        }
+        badge.textContent = isVi ? `🔒 Mở ở Lv.${reqLv}` : `🔒 Unlocks at Lv.${reqLv}`;
+      } else if (badge) {
+        badge.remove();
+      }
+    });
+
+    // Gate SPIN 10X button at Lv.3 for non-admin users
+    const btn10x = this.$('#pull10xBtn');
+    if (btn10x) {
+      const lock10x = !unlockAll && lv < 3;
+      btn10x.disabled = lock10x;
+      btn10x.classList.toggle('is-level-locked', lock10x);
+      let badge10x = btn10x.querySelector('.lock-lv-badge');
+      if (lock10x) {
+        if (!badge10x) {
+          badge10x = document.createElement('span');
+          badge10x.className = 'lock-lv-badge inline-btn-lock';
+          btn10x.appendChild(badge10x);
+        }
+        badge10x.textContent = isVi ? '🔒 Lv.3' : '🔒 Lv.3';
+      } else if (badge10x) {
+        badge10x.remove();
+      }
     }
   }
 }

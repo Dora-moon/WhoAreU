@@ -652,91 +652,84 @@ export class GachaModel {
   }
 
   buildMultiPulls(pool, count = 10) {
+    // Insufficient Pool Rule (Master Upgrade v2.1 — Phase 2):
+    // Never silently reuse cards, drop active filters, or alter rarity when
+    // the pool cannot supply `count` unique valid characters.
+    const validPool = Array.isArray(pool) ? pool.filter(c => c && typeof c === 'object') : [];
+    const uniquePoolKeys = new Set(validPool.map(c => c.char_key ?? c.pageid ?? c.name).filter(k => k != null));
+    if (uniquePoolKeys.size < count) {
+      return {
+        insufficientPool: true,
+        available: uniquePoolKeys.size,
+        required: count,
+        pulls: [],
+        bestCard: null
+      };
+    }
+
     const byTier = { myth: [], rare: [], mid: [], common: [] };
-    pool.forEach(card => {
+    validPool.forEach(card => {
       const t = card.tier || 'common';
       if (byTier[t]) byTier[t].push(card);
       else byTier.common.push(card);
     });
 
-    // Track which tiers were originally empty (for guarantee logic)
-    const originallyEmpty = {
-      myth: byTier.myth.length === 0,
-      rare: byTier.rare.length === 0,
-      mid: byTier.mid.length === 0,
-      common: byTier.common.length === 0
-    };
-
-    // Fallback only for tiers that are truly needed during picking
-    // We'll handle fallbacks in pickUnique instead of mutating byTier here
-
     const used = new Set();
     const pick = arr => this.pickWeightedCard(arr);
+    const keyOf = c => c.char_key ?? c.pageid ?? c.name;
 
     const pickUnique = (tierList) => {
-      if (!Array.isArray(tierList) || tierList.length === 0) {
-        tierList = pool;
+      const primary = (Array.isArray(tierList) && tierList.length) ? tierList : validPool;
+      const unusedPrimary = primary.filter(c => {
+        const k = keyOf(c);
+        return k != null && !used.has(k);
+      });
+      if (unusedPrimary.length > 0) {
+        const chosen = pick(unusedPrimary);
+        used.add(keyOf(chosen));
+        return chosen;
       }
-      let attempts = 0;
-      while (attempts < tierList.length) {
-        const c = pick(tierList);
-        const key = c.pageid != null ? c.pageid : c.name;
-        if (key != null && !used.has(key)) {
-          used.add(key);
-          return c;
-        }
-        attempts++;
+      const unusedAny = validPool.filter(c => {
+        const k = keyOf(c);
+        return k != null && !used.has(k);
+      });
+      if (unusedAny.length > 0) {
+        const chosen = pick(unusedAny);
+        used.add(keyOf(chosen));
+        return chosen;
       }
-      // Fallback: if this tier is exhausted, pick from any unused card in pool
-      const allCards = [...pool];
-      for (const c of allCards) {
-        const k = c.pageid != null ? c.pageid : c.name;
-        if (k != null && !used.has(k)) {
-          used.add(k);
-          return c;
-        }
-      }
-      // Last resort: allow reuse
-      const fallback = pick(allCards);
-      const fbKey = fallback.pageid != null ? fallback.pageid : fallback.name;
-      if (fbKey != null) used.add(fbKey);
-      return fallback;
+      return null;
     };
 
     const pulls = [];
     const needsGuarantee = this.pity + count >= PITY_MAX;
     let guaranteeUsed = false;
 
-    // Ensure at least one rare card exists for the pity guarantee.
-    if (needsGuarantee && byTier.rare.length === 0 && byTier.myth.length === 0) {
-      const sorted = [...pool].sort((a, b) => ((b.combinedScore ?? b.score) || 0) - ((a.combinedScore ?? a.score) || 0));
-      if (sorted.length > 0) {
-        sorted[0].tier = 'rare';
-        byTier.myth = [];
-        byTier.rare = [sorted[0]];
-        byTier.mid = pool.filter(c => c !== sorted[0] && c.tier === 'mid');
-        byTier.common = pool.filter(c => c !== sorted[0] && c.tier !== 'mid');
-      }
-    }
-
-    // BOUNDED LOOP: exactly `count` iterations.
-    // On X10 pulls, non-guaranteed slots roll strictly at baseline (~5% Rare / ~0.8% Mythic).
     for (let i = 0; i < count; i++) {
       let forceTier = null;
 
       if (!guaranteeUsed && needsGuarantee) {
-        // Pity guarantee favors Rare (92%) with a small chance of Mythic (8%)
-        // so 10X pulls never flood Mythic cards.
-        if (byTier.rare.length && (Math.random() >= 0.08 || !byTier.myth.length)) {
+        const hasUnusedRare = byTier.rare.some(c => !used.has(keyOf(c)));
+        const hasUnusedMyth = byTier.myth.some(c => !used.has(keyOf(c)));
+        if (hasUnusedRare && (Math.random() >= 0.08 || !hasUnusedMyth)) {
           forceTier = 'rare';
-        } else if (byTier.myth.length) {
+        } else if (hasUnusedMyth) {
           forceTier = 'myth';
         }
         if (forceTier) guaranteeUsed = true;
       }
 
       const winTier = this.pickTier(byTier, forceTier);
-      const card = pickUnique(byTier[winTier] && byTier[winTier].length ? byTier[winTier] : pool);
+      const card = pickUnique(byTier[winTier] && byTier[winTier].length ? byTier[winTier] : validPool);
+      if (!card) {
+        return {
+          insufficientPool: true,
+          available: pulls.length,
+          required: count,
+          pulls: [],
+          bestCard: null
+        };
+      }
 
       if (guaranteeUsed && forceTier && (card.tier === 'rare' || card.tier === 'myth')) {
         this.recordWinnerTier(card.tier);
@@ -746,9 +739,7 @@ export class GachaModel {
       pulls.push(card);
     }
 
-    // If we somehow didn't use the guarantee (e.g., tiny pool), ensure pity is handled
     if (needsGuarantee && !guaranteeUsed) {
-      // Find the highest tier card we pulled and record it
       const pulledRare = pulls.find(c => c.tier === 'rare' || c.tier === 'myth');
       if (pulledRare) {
         this.recordWinnerTier(pulledRare.tier);
@@ -759,10 +750,11 @@ export class GachaModel {
     const sortedPulls = [...pulls].sort((a, b) => {
       const wDiff = (tierWeight[b.tier] || 1) - (tierWeight[a.tier] || 1);
       if (wDiff !== 0) return wDiff;
-      return (b.score || 0) - (a.score || 0);
+      return ((b.finalRankScore ?? b.score) || 0) - ((a.finalRankScore ?? a.score) || 0);
     });
 
     return {
+      insufficientPool: false,
       pulls: sortedPulls,
       bestCard: sortedPulls[0]
     };
