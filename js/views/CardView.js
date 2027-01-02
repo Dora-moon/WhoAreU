@@ -5,6 +5,8 @@
  * Toast notifications, and Confetti physics particle system.
  */
 
+import { normalizeTier, getTierDisplayLabel } from '../models/GachaModel.js';
+
 export class CardView {
   constructor() {
     this.$ = s => document.querySelector(s);
@@ -497,20 +499,27 @@ export class CardView {
     const t = k => profileModel.t(k);
     const L = profileModel.lang;
     const isVi = L === 'vi';
-    const isLimit = Boolean(card.isLimitCard || card.isSecretRecipe || card.tier === 'myth' || String(card.rarity || '').toUpperCase() === 'MYTHIC');
+    const canonicalTier = normalizeTier(
+      (card.isLimitCard || card.isSecretRecipe) ? 'myth' : (card.tier || card.rarity)
+    );
+    const isLimit = Boolean(card.isLimitCard || card.isSecretRecipe || canonicalTier === 'myth');
+    card.tier = canonicalTier;
+    card.rarity = getTierDisplayLabel(canonicalTier);
 
     // Normalize customImage onto card.img safely
     if (card.customImage && this._isSafeCustomImgUrl(card.customImage)) {
       card.img = card.customImage;
     }
 
-    const tierClass = isLimit ? 'myth' : (card.tier || 'common');
+    const tierClass = canonicalTier;
     const rawTierLabel = t('r_' + tierClass);
     const tierLabel = isLimit
-      ? 'LIMIT · MYTHIC'
-      : (rawTierLabel && rawTierLabel !== 'r_' + tierClass ? rawTierLabel : tierClass.toUpperCase());
+      ? 'MYTHIC'
+      : (rawTierLabel && rawTierLabel !== 'r_' + tierClass ? rawTierLabel : getTierDisplayLabel(tierClass));
 
-    this.rcard.className = `rcard gacha-card dossier-card t-${tierClass}` + (isLimit ? ' is-limit-card' : '');
+    this.rcard.className = `rcard gacha-card dossier-card t-${tierClass}`
+      + (isLimit ? ' is-limit-card' : '')
+      + (['epic', 'legendary', 'myth'].includes(tierClass) ? ' is-hightier-fx' : '');
     // Trigger tier-scaled reveal animation cleanly when revealing a card
     if (options && (options.animateReveal || options.autoPlayAudio)) {
       void this.rcard.offsetWidth;
@@ -1920,8 +1929,9 @@ export class CardView {
 
     this.invGrid.replaceChildren(
       ...items.map(e => {
+        const cardTier = normalizeTier((e.card && (e.card.tier || e.card.rarity)) || e.rarity);
         const tile = document.createElement('div');
-        tile.className = 'tile t-' + (e.card.tier || 'common');
+        tile.className = 'tile t-' + cardTier + (['epic', 'legendary', 'myth'].includes(cardTier) ? ' is-hightier-fx' : '');
         tile.onclick = () => onOpenDetail(e);
 
         const imgBox = document.createElement('div');
@@ -2066,8 +2076,9 @@ export class CardView {
 
     this.multiPullGrid.replaceChildren(
       ...cards.map(card => {
+        const cardTier = normalizeTier(card.tier || card.rarity);
         const tile = document.createElement('div');
-        tile.className = 'tile t-' + (card.tier || 'common');
+        tile.className = 'tile t-' + cardTier + (['epic', 'legendary', 'myth'].includes(cardTier) ? ' is-hightier-fx' : '');
         tile.onclick = () => {
           this.multiPullDlg.close();
           onSelectCard(card);
@@ -2096,15 +2107,32 @@ export class CardView {
         }
 
         const textBox = document.createElement('div');
-        textBox.className = 'tx';
+        textBox.className = 'tx mp-tx';
 
         const bName = document.createElement('b');
+        bName.className = 'mp-name';
         bName.textContent = card.name;
+        bName.title = card.name || '';
 
-        const spMeta = document.createElement('span');
-        const star = card.tier === 'myth' ? '★ LIMIT / MYTHIC' : card.tier === 'rare' ? '★★★ (Covert)' : card.tier === 'mid' ? '★★ (Classified)' : '★ (Mil-Spec)';
-        spMeta.textContent = `${star} · ${card.score}%`;
+        const spMeta = document.createElement('div');
+        spMeta.className = 'mp-meta';
+        const badgeEl = document.createElement('span');
+        badgeEl.className = `mp-rarity-badge admin-rarity-${cardTier}`;
+        const labelMap = {
+          myth: '★ MYTHIC',
+          legendary: '✦ LEGENDARY',
+          epic: '◆ EPIC',
+          rare: '▲ RARE',
+          uncommon: '● UNCOMMON',
+          common: 'COMMON'
+        };
+        badgeEl.textContent = labelMap[cardTier] || 'COMMON';
 
+        const scoreEl = document.createElement('span');
+        scoreEl.className = 'mp-score';
+        scoreEl.textContent = `${card.score ?? 0}%`;
+
+        spMeta.append(badgeEl, scoreEl);
         textBox.append(bName, spMeta);
         tile.append(imgBox, textBox);
         return tile;

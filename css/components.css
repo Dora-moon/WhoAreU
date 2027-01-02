@@ -6519,3 +6519,584 @@ input[type="color"]::-moz-color-swatch {
   overflow-x: hidden;
   max-height: 90vh;
 }
+
+/* ==========================================================================
+   6-TIER RARITY ANIMATIONS (EPIC / LEGENDARY / MYTHIC) — GPU Friendly
+   Respects prefers-reduced-motion: reduce
+   ========================================================================== */
+@keyframes epicAuraPulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+@keyframes cardLightSweep {
+  0% { transform: translateX(-140%) skewX(-22deg); opacity: 0; }
+  20% { opacity: 0.55; }
+  60% { opacity: 0.25; }
+  100% { transform: translateX(240%) skewX(-22deg); opacity: 0; }
+}
+
+@keyframes mythicHoloshift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes mythicGlowPulse {
+  0%, 100% {
+    box-shadow: 0 0 14px rgba(255, 0, 127, 0.45), 0 0 26px rgba(255, 215, 0, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 22px rgba(0, 243, 255, 0.55), 0 0 34px rgba(255, 0, 127, 0.5);
+  }
+}
+
+.rcard.t-epic,
+.tile.t-epic,
+.wc.t-epic {
+  position: relative;
+  overflow: hidden;
+  border-color: #8b5cf6;
+  box-shadow: 0 0 14px rgba(139, 92, 246, 0.32);
+}
+
+.rcard.t-epic::after,
+.tile.t-epic::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(192, 132, 252, 0.38), transparent);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: cardLightSweep 3.8s ease-in-out infinite;
+}
+
+.rcard.t-legendary,
+.tile.t-legendary,
+.wc.t-legendary {
+  position: relative;
+  overflow: hidden;
+  border-color: #f59e0b;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.45), 0 0 6px rgba(253, 224, 71, 0.55);
+}
+
+.rcard.t-legendary::after,
+.tile.t-legendary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(90deg, transparent, rgba(254, 240, 138, 0.55), rgba(245, 158, 11, 0.3), transparent);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: cardLightSweep 2.9s ease-in-out infinite;
+}
+
+.rcard.t-myth,
+.tile.t-myth,
+.wc.t-myth {
+  position: relative;
+  overflow: hidden;
+  border-color: #ff007f;
+  animation: mythicGlowPulse 3.2s ease-in-out infinite;
+}
+
+.rcard.t-myth::before,
+.tile.t-myth::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.22;
+  background: linear-gradient(125deg, #ff007f, #ffd700, #00f3ff, #a855f7, #ff007f);
+  background-size: 300% 300%;
+  mix-blend-mode: screen;
+  will-change: background-position, opacity;
+  animation: mythicHoloshift 4.2s linear infinite;
+}
+
+.rcard.t-myth::after,
+.tile.t-myth::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 50%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), rgba(0, 243, 255, 0.32), transparent);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: cardLightSweep 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rcard.t-epic::after,
+  .tile.t-epic::after,
+  .rcard.t-legendary::after,
+  .tile.t-legendary::after,
+  .rcard.t-myth,
+  .tile.t-myth,
+  .wc.t-myth,
+  .rcard.t-myth::before,
+  .tile.t-myth::before,
+  .rcard.t-myth::after,
+  .tile.t-myth::after,
+  .bgm-viz-bars span {
+    animation: none !important;
+  }
+}
+
+/* 6-Tier Admin Dots, Segments & Badges */
+.dot-uncommon, .seg-uncommon { background: #10b981; }
+.dot-rare, .seg-rare { background: #0ea5e9; }
+.dot-epic, .seg-epic { background: #8b5cf6; }
+.dot-legendary, .seg-legendary { background: #f59e0b; }
+.dot-myth, .seg-myth { background: #ec4899; }
+.dot-common, .seg-common { background: #94a3b8; }
+
+.admin-rarity-uncommon { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid #10b981; }
+.admin-rarity-rare { background: rgba(14, 165, 233, 0.2); color: #38bdf8; border: 1px solid #0ea5e9; }
+.admin-rarity-epic { background: rgba(139, 92, 246, 0.2); color: #c084fc; border: 1px solid #8b5cf6; }
+.admin-rarity-legendary { background: rgba(245, 158, 11, 0.2); color: #fde047; border: 1px solid #f59e0b; }
+
+/* ==========================================================================
+   Profile Avatar Upload UI & Topbar Avatar Reflection
+   ========================================================================== */
+.profile-avatar-section {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: var(--panel2);
+  border: 2px solid var(--line);
+}
+
+.profile-avatar-preview {
+  width: 76px;
+  height: 76px;
+  min-width: 76px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 3px solid var(--c-yellow);
+  background: var(--panel);
+  display: grid;
+  place-items: center;
+  box-shadow: var(--shadow-sm);
+}
+
+.profile-avatar-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+}
+
+.profile-avatar-fallback {
+  font-size: 2rem;
+}
+
+.profile-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.profile-avatar-hint {
+  width: 100%;
+  font-size: 0.74rem;
+}
+
+.topbar-avatar-btn.has-custom-avatar {
+  padding: 0;
+  overflow: hidden;
+}
+
+.topbar-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+}
+
+/* ==========================================================================
+   Admin Sandbox & Test Controls Box
+   ========================================================================== */
+.admin-sandbox-box {
+  margin-top: 14px;
+  border: 1.5px dashed rgba(56, 189, 248, 0.55);
+  background: rgba(15, 23, 42, 0.65);
+}
+
+.admin-sandbox-row {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.admin-sandbox-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-sandbox-label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.admin-sandbox-grants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ==========================================================================
+   Toggleable Music Visualizer Bars (Default OFF)
+   ========================================================================== */
+.bgm-viz-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+  margin: 0 6px;
+}
+
+.bgm-viz-bars[hidden] {
+  display: none !important;
+}
+
+.bgm-viz-bars span {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #38bdf8, #a855f7);
+  transform-origin: bottom center;
+  transform: scaleY(0.25);
+  will-change: transform;
+}
+
+.bgm-viz-bars.is-active span {
+  animation: bgmBarBounce 0.75s ease-in-out infinite;
+}
+
+.bgm-viz-bars.is-active span:nth-child(2) { animation-delay: 0.12s; animation-duration: 0.62s; }
+.bgm-viz-bars.is-active span:nth-child(3) { animation-delay: 0.24s; animation-duration: 0.8s; }
+.bgm-viz-bars.is-active span:nth-child(4) { animation-delay: 0.08s; animation-duration: 0.68s; }
+.bgm-viz-bars.is-active span:nth-child(5) { animation-delay: 0.2s; animation-duration: 0.74s; }
+
+@keyframes bgmBarBounce {
+  0%, 100% { transform: scaleY(0.22); }
+  50% { transform: scaleY(1); }
+}
+
+.bgm-icon-btn.is-on {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+/* ==========================================================================
+   Giftcode Cinematic Video Overlay (TRUONGCON)
+   ========================================================================== */
+.gc-video-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.gc-video-overlay[hidden],
+#giftcodeVideoOverlay[hidden],
+#hubMenuPopover[hidden],
+#bgmPlayer[hidden],
+#storyBackdrop[hidden],
+.bot-panel[hidden] {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+dialog:not([open]) {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+.gc-video-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 11, 24, 0.88);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.gc-video-card {
+  position: relative;
+  z-index: 1;
+  width: min(920px, 95vw);
+  border-radius: 18px;
+  overflow: hidden;
+  background: linear-gradient(160deg, #131933, #0b0f21);
+  border: 2px solid rgba(250, 204, 21, 0.65);
+  box-shadow: 0 0 36px rgba(139, 92, 246, 0.42), 0 0 18px rgba(250, 204, 21, 0.25);
+}
+
+.gc-video-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: rgba(15, 23, 42, 0.85);
+  border-bottom: 1px solid rgba(250, 204, 21, 0.28);
+}
+
+.gc-video-title {
+  font-family: var(--font-head);
+  font-weight: 800;
+  color: #fde047;
+  font-size: 0.96rem;
+}
+
+.gc-video-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gc-video-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #05070f;
+  display: grid;
+  place-items: center;
+}
+
+.gc-video-stage video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.gc-video-fallback {
+  text-align: center;
+  padding: 24px;
+  max-width: 480px;
+  color: #e2e8f0;
+}
+
+.gc-video-fallback-icon {
+  font-size: 2.6rem;
+  margin-bottom: 10px;
+}
+
+.gc-manual-play-btn {
+  position: absolute;
+  inset: auto;
+  z-index: 2;
+  padding: 12px 24px;
+  font-size: 1rem;
+}
+
+.gc-video-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: rgba(15, 23, 42, 0.9);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.gc-video-progress {
+  flex: 1;
+  min-width: 80px;
+}
+
+.gc-video-time {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   TASK 1: 10X PULL RESULT MODAL — FULL VERTICAL PORTRAIT CARDS (5x2 Desktop)
+   ========================================================================== */
+#multiPullDlg {
+  width: min(1060px, 95vw);
+  max-height: 92vh;
+  padding: 18px 20px;
+  box-sizing: border-box;
+}
+
+#multiPullGrid {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  align-content: start;
+  margin-top: 12px;
+  padding: 4px 6px 10px 2px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  max-height: calc(92vh - 170px);
+}
+
+@media (max-width: 860px) {
+  #multiPullGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 540px) {
+  #multiPullGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+#multiPullGrid .tile {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  min-height: 0;
+  border-radius: var(--border-radius-md);
+  background: var(--panel2);
+}
+
+#multiPullGrid .tile .im {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  flex-shrink: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+#multiPullGrid .tile .im img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+
+#multiPullGrid .tile .mp-tx {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  background: var(--panel);
+}
+
+#multiPullGrid .tile .mp-name {
+  font-family: var(--font-head);
+  font-size: 0.82rem;
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--ink-contrast);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+#multiPullGrid .tile .mp-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: auto;
+}
+
+#multiPullGrid .tile .mp-rarity-badge {
+  font-size: 0.65rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  letter-spacing: 0.03em;
+}
+
+#multiPullGrid .tile .mp-score {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+#multiPullDlg > .dfoot {
+  padding-top: 12px;
+  margin-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   TASK 4: FIXED BOTTOM-OF-SCREEN FULL-WIDTH MUSIC VISUALIZER BAR
+   (Does NOT replace #bgmVizBars; strictly OFF by default)
+   ========================================================================== */
+.bottom-audio-viz {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 46px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 0 4px;
+  pointer-events: none;
+  z-index: 40;
+  overflow: hidden;
+}
+
+.bottom-audio-viz[hidden] {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+.bottom-audio-viz span {
+  flex: 1 1 0;
+  height: 100%;
+  border-radius: 3px 3px 0 0;
+  opacity: 0.72;
+  background: linear-gradient(180deg, #38bdf8 0%, #8b5cf6 55%, #f59e0b 100%);
+  transform-origin: bottom center;
+  transform: scaleY(0.08);
+  will-change: transform, opacity;
+}
+
+.bottom-audio-viz.is-active span {
+  animation: bottomVizWave 0.9s ease-in-out infinite;
+}
+
+.bottom-audio-viz.is-active span:nth-child(3n+1) { animation-duration: 0.72s; animation-delay: 0.05s; }
+.bottom-audio-viz.is-active span:nth-child(3n+2) { animation-duration: 0.95s; animation-delay: 0.18s; }
+.bottom-audio-viz.is-active span:nth-child(3n+3) { animation-duration: 0.81s; animation-delay: 0.31s; }
+.bottom-audio-viz.is-active span:nth-child(5n)   { animation-duration: 0.64s; animation-delay: 0.12s; }
+.bottom-audio-viz.is-active span:nth-child(7n)   { animation-duration: 1.08s; animation-delay: 0.24s; }
+
+@keyframes bottomVizWave {
+  0%, 100% { transform: scaleY(0.08); opacity: 0.45; }
+  50% { transform: scaleY(0.92); opacity: 0.88; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bottom-audio-viz.is-active span {
+    animation: none !important;
+    transform: scaleY(0.2);
+  }
+}

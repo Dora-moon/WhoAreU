@@ -4,6 +4,8 @@
  * card strip generation, smooth deceleration physics, needle ticks, and Pity display.
  */
 
+import { normalizeTier } from '../models/GachaModel.js';
+
 export class RouletteView {
   // --- Batched portrait-rescue persistence -------------------------------
   // During a 10X pull we can rescue 20-40 portraits. Firing one
@@ -178,8 +180,9 @@ export class RouletteView {
   }
 
   createCardElement(card) {
+    const tier = normalizeTier(card.tier || card.rarity);
     const cardEl = document.createElement('div');
-    cardEl.className = 'wc t-' + (card.tier || 'common');
+    cardEl.className = 'wc t-' + tier + (['epic', 'legendary', 'myth'].includes(tier) ? ' is-hightier-fx' : '');
 
     const imgEl = document.createElement('div');
     imgEl.className = 'im';
@@ -340,7 +343,7 @@ export class RouletteView {
     this.statusEl.classList.toggle('busy', !!isBusy);
   }
 
-  renderPity(pity, pityMax, isGuaranteed, pityLabel, guarLabel) {
+  renderPity(pity, pityMax, isGuaranteed, pityLabel, guarLabel, legPity = 0, legPityMax = 25) {
     this.pityBox.replaceChildren(
       ...Array.from({ length: pityMax }, (_, i) => {
         const dot = document.createElement('i');
@@ -351,7 +354,14 @@ export class RouletteView {
         const s = document.createElement('span');
         s.style.marginLeft = '8px';
         s.style.fontWeight = '700';
-        s.textContent = isGuaranteed ? guarLabel : `${pity}/${pityMax}`;
+        const isLegGuar = legPity >= legPityMax;
+        if (isLegGuar) {
+          s.textContent = `LEG+ GUARANTEED! (${pity}/${pityMax} · ${legPity}/${legPityMax})`;
+        } else if (isGuaranteed) {
+          s.textContent = `${guarLabel} · LEG+: ${legPity}/${legPityMax}`;
+        } else {
+          s.textContent = `RARE+: ${pity}/${pityMax} · LEG+: ${legPity}/${legPityMax}`;
+        }
         return s;
       })()
     );

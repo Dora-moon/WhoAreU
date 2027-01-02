@@ -118,6 +118,8 @@ export class SettingsView {
     this.sVol = this.$('#sVol');
     this.sMythicPulse = this.$('#sMythicPulse');
     this.sBgmEnabled = this.$('#sBgmEnabled');
+    this.sMusicVisualizer = this.$('#sMusicVisualizer');
+    this.sBottomVisualizer = this.$('#sBottomVisualizer');
     this.sBotEnabled = this.$('#sBotEnabled');
     this.sBotIntervention = this.$('#sBotIntervention');
     this.sBotDance = this.$('#sBotDance');
@@ -221,6 +223,44 @@ export class SettingsView {
         }
         if (this.userProfileModel && typeof this.userProfileModel.scheduleSyncState === 'function') {
           this.userProfileModel.scheduleSyncState();
+        }
+      };
+    }
+
+    // Music Visualizer Bars toggle (STRICTLY default false / OFF)
+    if (this.sMusicVisualizer) {
+      this.sMusicVisualizer.onchange = () => {
+        const enabled = Boolean(this.sMusicVisualizer.checked);
+        if (this.userProfileModel && typeof this.userProfileModel.setMusicVisualizerEnabled === 'function') {
+          this.userProfileModel.setMusicVisualizerEnabled(enabled);
+        } else {
+          try {
+            if (typeof localStorage !== 'undefined') {
+              localStorage.setItem('wg_music_visualizer', JSON.stringify(enabled));
+            }
+          } catch (_) {}
+        }
+        if (this.bgmPlayerView && typeof this.bgmPlayerView.setVisualizerEnabled === 'function') {
+          this.bgmPlayerView.setVisualizerEnabled(enabled);
+        }
+      };
+    }
+
+    // Bottom-of-screen full-width Music Visualizer Bar toggle (STRICTLY default false / OFF)
+    if (this.sBottomVisualizer) {
+      this.sBottomVisualizer.onchange = () => {
+        const enabled = Boolean(this.sBottomVisualizer.checked);
+        if (this.userProfileModel && typeof this.userProfileModel.setBottomVisualizerEnabled === 'function') {
+          this.userProfileModel.setBottomVisualizerEnabled(enabled);
+        } else {
+          try {
+            if (typeof localStorage !== 'undefined') {
+              localStorage.setItem('wg_bottom_viz', JSON.stringify(enabled));
+            }
+          } catch (_) {}
+        }
+        if (this.bgmPlayerView && typeof this.bgmPlayerView.setBottomVisualizerEnabled === 'function') {
+          this.bgmPlayerView.setBottomVisualizerEnabled(enabled);
         }
       };
     }
@@ -357,6 +397,32 @@ export class SettingsView {
         this.sBgmEnabled.checked = enabled;
         if (this.bgmPlayerView && typeof this.bgmPlayerView.setEnabled === 'function') {
           this.bgmPlayerView.setEnabled(enabled);
+        }
+      }
+      if (this.sMusicVisualizer) {
+        let vizEnabled = false;
+        if (this.userProfileModel && typeof this.userProfileModel.isMusicVisualizerEnabled === 'function') {
+          vizEnabled = this.userProfileModel.isMusicVisualizerEnabled();
+        } else if (typeof localStorage !== 'undefined') {
+          const mv = localStorage.getItem('wg_music_visualizer');
+          vizEnabled = mv != null ? Boolean(JSON.parse(mv)) : false;
+        }
+        this.sMusicVisualizer.checked = vizEnabled;
+        if (this.bgmPlayerView && typeof this.bgmPlayerView.setVisualizerEnabled === 'function') {
+          this.bgmPlayerView.setVisualizerEnabled(vizEnabled);
+        }
+      }
+      if (this.sBottomVisualizer) {
+        let bVizEnabled = false;
+        if (this.userProfileModel && typeof this.userProfileModel.isBottomVisualizerEnabled === 'function') {
+          bVizEnabled = this.userProfileModel.isBottomVisualizerEnabled();
+        } else if (typeof localStorage !== 'undefined') {
+          const bv = localStorage.getItem('wg_bottom_viz');
+          bVizEnabled = bv != null ? Boolean(JSON.parse(bv)) : false;
+        }
+        this.sBottomVisualizer.checked = bVizEnabled;
+        if (this.bgmPlayerView && typeof this.bgmPlayerView.setBottomVisualizerEnabled === 'function') {
+          this.bgmPlayerView.setBottomVisualizerEnabled(bVizEnabled);
         }
       }
       if (this.companionBotModel) {

@@ -273,6 +273,9 @@ export class AppController {
         window.addEventListener('whoareu:admin-unlocked', () => {
           this.updateAdminBadge();
         });
+        window.addEventListener('way:avatar-changed', e => {
+          this.updateTopbarAvatar(e && e.detail ? e.detail.avatarUrl : this.userProfileModel.getAvatarUrl());
+        });
       }
 
       // Register gem change listener
@@ -296,8 +299,9 @@ export class AppController {
         };
       }
 
-      // Initial admin badge check
+      // Initial admin badge & topbar avatar check
       this.updateAdminBadge();
+      this.updateTopbarAvatar(this.userProfileModel.getAvatarUrl());
 
       // Background remote sync hydration from Vercel Postgres
       this.syncFromRemote();
@@ -327,6 +331,10 @@ export class AppController {
       }
       this.cardView.updateGemsBadge(this.userProfileModel.getGems());
       this.cardView.updateInventoryBadge(this.inventoryModel.getCount());
+      this.updateTopbarAvatar(this.userProfileModel.getAvatarUrl());
+      if (this.profileView && typeof this.profileView.updateAvatarPreview === 'function') {
+        this.profileView.updateAvatarPreview(this.userProfileModel.getAvatarUrl());
+      }
       if (this.gachaController) {
         this.gachaController.renderInitialPity();
       }
@@ -360,6 +368,11 @@ export class AppController {
     this.profileView.updateAbsurdDisplay(this.userProfileModel.fields.absurd, this.userProfileModel);
     this.profileView.updateLocks(this.userProfileModel.locks, this.userProfileModel);
     this.profileView.updateUserIdDisplay(this.userProfileModel.getUserId());
+    if (typeof this.profileView.bindAvatarUpload === 'function') {
+      this.profileView.bindAvatarUpload(this.userProfileModel, msg => {
+        if (this.cardView) this.cardView.toast(msg);
+      });
+    }
 
     // Bind Custom User ID switch/load inside #profileDlg
     this.profileView.bindSwitchUserId(async rawId => {
@@ -627,6 +640,18 @@ export class AppController {
             this.phaseBView.switchArchiveTab(this.phaseBView._activeArchiveTab || 'cards');
           }
         }
+        // Trigger cinematic video overlay strictly on successful TRUONGCON redemption
+        if (String(res.code || '').trim().toUpperCase() === 'TRUONGCON') {
+          const dlg = this.$('#giftCodeDlg');
+          if (dlg && dlg.open) {
+            try { dlg.close(); } catch (_) { dlg.removeAttribute('open'); }
+          }
+          this.openGiftcodeVideoOverlay({
+            src: 'js/data/assets/giftcodes/truongcon/cinematic.mp4',
+            poster: 'js/data/assets/giftcodes/truongcon/poster.webp',
+            title: '🎬 TRUONGCON — Cinematic Reward'
+          });
+        }
       } else {
         this.cardView.toast(`⚠️ ${res.message}`);
       }
@@ -810,6 +835,12 @@ export class AppController {
     // Global Escape Key Listener to hide popover or any active modal/drawer
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
+        const gcOverlay = document.getElementById('giftcodeVideoOverlay');
+        if (gcOverlay && !gcOverlay.hidden) {
+          this.closeGiftcodeVideoOverlay();
+          return;
+        }
+
         const popover = document.getElementById('hubMenuPopover');
         if (popover && !popover.hidden) {
           if (typeof this._closeHubPopover === 'function') this._closeHubPopover();
@@ -1027,6 +1058,131 @@ export class AppController {
         );
       });
     }
+
+    // Tab 2: Admin Sandbox & Test Controls (strictly gated behind Admin Mode)
+    const lvSlider = this.$('#adminLevelSlider');
+    const lvOut = this.$('#adminLevelSliderOut');
+    const btnApplyLv = this.$('#btnAdminApplyLevel');
+    if (lvSlider && lvOut) {
+      lvSlider.addEventListener('input', () => {
+        lvOut.textContent = `Lv.${lvSlider.value}`;
+      });
+    }
+    if (btnApplyLv && lvSlider) {
+      btnApplyLv.onclick = () => {
+        if (!this.userProfileModel.isAdmin || !this.upgradeModel) return;
+        const lv = Math.max(1, Math.min(10, Math.round(Number(lvSlider.value) || 1)));
+        this.upgradeModel.setLevel(lv);
+        this.userProfileModel.upgrade = this.upgradeModel.getState();
+        this.userProfileModel.scheduleSyncState(100);
+        this._refreshUpgradeUi();
+        this._renderAdminSandboxDisplay();
+        this.cardView.toast(`🧪 Sandbox: Upgrade level set to Lv.${lv}`);
+      };
+    }
+
+    const freeShopToggle = this.$('#adminFreeShopToggle');
+    if (freeShopToggle) {
+      freeShopToggle.addEventListener('change', () => {
+        if (!this.userProfileModel.isAdmin) {
+          freeShopToggle.checked = false;
+          return;
+        }
+        const enabled = Boolean(freeShopToggle.checked);
+        this.userProfileModel.setAdminFreeShop(enabled);
+        this.cardView.toast(
+          enabled
+            ? '🧪 Sandbox: Free Shop ON (purchases cost 0 💎)'
+            : '🧪 Sandbox: Free Shop OFF (normal Gem prices)'
+        );
+      });
+    }
+
+    const grantGems100k = this.$('#btnGrantGems100k');
+    if (grantGems100k) {
+      grantGems100k.onclick = () => {
+        if (!this.userProfileModel.isAdmin) return;
+        this.userProfileModel.addGems(100000);
+        this._renderAdminGemsDisplay();
+        this._refreshUpgradeUi();
+        this.audioView.chime();
+        this.cardView.toast('🧪 Sandbox: +100,000 💎 Gems added');
+      };
+    }
+
+    const grantGemsMax = this.$('#btnGrantGemsMax');
+    if (grantGemsMax) {
+      grantGemsMax.onclick = () => {
+        if (!this.userProfileModel.isAdmin) return;
+        this.userProfileModel.setGems(999999999);
+        this._renderAdminGemsDisplay();
+        this._refreshUpgradeUi();
+        this.audioView.chime();
+        this.cardView.toast('🧪 Sandbox: Gems set to 999,999,999 💎');
+      };
+    }
+
+    const grantUpgradeTickets = this.$('#btnGrantUpgradeTickets');
+    if (grantUpgradeTickets) {
+      grantUpgradeTickets.onclick = () => {
+        if (!this.userProfileModel.isAdmin || !this.upgradeModel) return;
+        this.upgradeModel.addUpgradeTickets(50);
+        this.userProfileModel.upgrade = this.upgradeModel.getState();
+        this.userProfileModel.scheduleSyncState(100);
+        this._refreshUpgradeUi();
+        this.audioView.chime();
+        this.cardView.toast('🧪 Sandbox: +50 upgradeTickets added');
+      };
+    }
+
+    const grantAutoTickets = this.$('#btnGrantAutoTickets');
+    if (grantAutoTickets) {
+      grantAutoTickets.onclick = () => {
+        if (!this.userProfileModel.isAdmin || !this.upgradeModel) return;
+        this.upgradeModel.addAutoTickets(20);
+        this.userProfileModel.upgrade = this.upgradeModel.getState();
+        this.userProfileModel.scheduleSyncState(100);
+        this._refreshUpgradeUi();
+        this.audioView.chime();
+        this.cardView.toast('🧪 Sandbox: +20 autoTickets added');
+      };
+    }
+
+    const grantTicketsX10 = this.$('#btnGrantTicketsX10');
+    if (grantTicketsX10) {
+      grantTicketsX10.onclick = () => {
+        if (!this.userProfileModel.isAdmin) return;
+        this.userProfileModel.addTicketsX10(20);
+        this.userProfileModel.scheduleSyncState(100);
+        this._refreshUpgradeUi();
+        this.audioView.chime();
+        this.cardView.toast('🧪 Sandbox: +20 tickets_x10 added');
+      };
+    }
+
+    const grantFateDust = this.$('#btnGrantFateDust');
+    if (grantFateDust) {
+      grantFateDust.onclick = () => {
+        if (!this.userProfileModel.isAdmin || !this.companionBotModel) return;
+        this.companionBotModel.addFateDust(50000);
+        this.userProfileModel.scheduleSyncState(100);
+        this._refreshUpgradeUi();
+        this.audioView.chime();
+        this.cardView.toast('🧪 Sandbox: +50,000 fateDust added');
+      };
+    }
+
+    const grantSkillPoints = this.$('#btnGrantSkillPoints');
+    if (grantSkillPoints) {
+      grantSkillPoints.onclick = () => {
+        if (!this.userProfileModel.isAdmin) return;
+        this.userProfileModel.addSP(20, false);
+        this.userProfileModel.scheduleSyncState(100);
+        this._refreshUpgradeUi();
+        this.audioView.chime();
+        this.cardView.toast('🧪 Sandbox: +20 Skill Points added');
+      };
+    }
   }
 
   _renderAdminPoolTab() {
@@ -1159,7 +1315,7 @@ export class AppController {
       scoreEl.className = 'admin-score-text';
       const relStr = c.relativeOddsPct != null ? ` (${Number(c.relativeOddsPct).toFixed(1)}%)` : '';
       scoreEl.textContent = c.score != null ? `${c.score}%${relStr}` : '—';
-      const tier = ['myth', 'rare', 'mid', 'common'].includes(c.tier) ? c.tier : 'common';
+      const tier = ['myth', 'legendary', 'epic', 'rare', 'uncommon', 'common'].includes(c.tier) ? c.tier : 'common';
       const badge = document.createElement('span');
       badge.className = `admin-rarity-badge admin-rarity-${tier}`;
       badge.textContent = tier === 'myth' ? 'MYTHIC' : tier.toUpperCase();
@@ -1174,7 +1330,7 @@ export class AppController {
     const rates = this.gachaModel.getNormalizedRates(weights);
     const bar = this.$('#adminRateBar');
     if (bar) {
-      bar.replaceChildren(...['common', 'mid', 'rare', 'myth'].map(tier => {
+      bar.replaceChildren(...['common', 'uncommon', 'rare', 'epic', 'legendary', 'myth'].map(tier => {
         const seg = document.createElement('div');
         seg.className = `admin-rate-seg seg-${tier}`;
         seg.style.width = `${rates[tier]}%`;
@@ -1190,8 +1346,20 @@ export class AppController {
     if (statusEl) {
       statusEl.textContent = isCustom
         ? 'Custom override active (saved in wg_admin_rates_v1).'
-        : 'Using default drop rate weights.';
+        : 'Using default drop rate weights (46 / 24 / 14 / 10 / 4.5 / 1.5).';
     }
+  }
+
+  _renderAdminSandboxDisplay() {
+    const lv = this.upgradeModel ? this.upgradeModel.getLevel() : 1;
+    const badge = this.$('#adminSandboxLevelBadge');
+    const slider = this.$('#adminLevelSlider');
+    const out = this.$('#adminLevelSliderOut');
+    const toggle = this.$('#adminFreeShopToggle');
+    if (badge) badge.textContent = `Lv.${lv}`;
+    if (slider) slider.value = String(lv);
+    if (out) out.textContent = `Lv.${lv}`;
+    if (toggle) toggle.checked = Boolean(this.userProfileModel && this.userProfileModel.isAdminFreeShopEnabled());
   }
 
   _renderAdminPityDisplay() {
@@ -1224,6 +1392,7 @@ export class AppController {
     this._renderAdminRatesPreview(weights, Boolean(overrides));
     this._renderAdminPityDisplay();
     this._renderAdminGemsDisplay();
+    this._renderAdminSandboxDisplay();
   }
 
   _renderAdminRecipesTab() {
@@ -1377,6 +1546,168 @@ export class AppController {
     this.rouletteView.triggerScreenEffects('myth');
     this.cardView.confetti(260, ['#ff007f', '#ffd700', '#00f3ff', '#ffffff']);
     this.cardView.toast(`🛠️ Force Test Pull: ${secretCard.name} (${secretCard.rarity})`);
+  }
+
+  updateTopbarAvatar(avatarUrl = null) {
+    const btn = this.$('#btnProfile');
+    if (!btn) return;
+    const clean = (typeof avatarUrl === 'string' && avatarUrl.trim())
+      ? avatarUrl.trim()
+      : (this.userProfileModel && typeof this.userProfileModel.getAvatarUrl === 'function'
+        ? this.userProfileModel.getAvatarUrl()
+        : null);
+
+    let imgEl = btn.querySelector('.topbar-avatar-img');
+    const glyph = btn.querySelector('.avatar-glyph');
+    if (clean) {
+      if (!imgEl) {
+        imgEl = document.createElement('img');
+        imgEl.className = 'topbar-avatar-img';
+        imgEl.alt = 'Profile Avatar';
+        btn.prepend(imgEl);
+      }
+      imgEl.src = clean;
+      imgEl.hidden = false;
+      if (glyph) glyph.hidden = true;
+      btn.classList.add('has-custom-avatar');
+    } else {
+      if (imgEl) imgEl.remove();
+      if (glyph) glyph.hidden = false;
+      btn.classList.remove('has-custom-avatar');
+    }
+  }
+
+  openGiftcodeVideoOverlay({ src, poster = '', title = '🎬 TRUONGCON — Cinematic Reward' } = {}) {
+    const overlay = this.$('#giftcodeVideoOverlay');
+    const video = this.$('#gcVideoPlayer');
+    const fallback = this.$('#gcVideoFallback');
+    const manualBtn = this.$('#gcVideoManualPlayBtn');
+    const playPauseBtn = this.$('#gcVideoPlayPauseBtn');
+    const muteBtn = this.$('#gcVideoMuteBtn');
+    const progress = this.$('#gcVideoProgress');
+    const timeEl = this.$('#gcVideoTime');
+    const titleEl = overlay ? overlay.querySelector('.gc-video-title') : null;
+    if (!overlay || !video) return;
+
+    const formatTime = sec => {
+      if (!Number.isFinite(sec) || sec < 0) return '0:00';
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${m}:${String(s).padStart(2, '0')}`;
+    };
+
+    if (titleEl) titleEl.textContent = title;
+    if (fallback) fallback.hidden = true;
+    if (manualBtn) manualBtn.hidden = true;
+    video.hidden = false;
+    video.muted = false;
+    if (muteBtn) muteBtn.textContent = '🔊';
+    if (progress) progress.value = '0';
+    if (timeEl) timeEl.textContent = '0:00 / 0:00';
+    if (poster) video.setAttribute('poster', poster);
+
+    // Temporarily pause BGM while cinematic video plays
+    if (this.bgmPlayerView && typeof this.bgmPlayerView.pauseForVideo === 'function') {
+      this.bgmPlayerView.pauseForVideo();
+    }
+
+    const showFallback = () => {
+      video.hidden = true;
+      if (manualBtn) manualBtn.hidden = true;
+      if (fallback) fallback.hidden = false;
+    };
+
+    const syncPlayBtn = () => {
+      if (playPauseBtn) playPauseBtn.textContent = video.paused ? '▶' : '⏸';
+    };
+
+    video.onerror = showFallback;
+    video.onplay = () => {
+      if (manualBtn) manualBtn.hidden = true;
+      syncPlayBtn();
+    };
+    video.onpause = syncPlayBtn;
+    video.onended = () => {
+      syncPlayBtn();
+    };
+    video.ontimeupdate = () => {
+      const dur = video.duration || 0;
+      const cur = video.currentTime || 0;
+      if (progress && dur > 0) progress.value = String((cur / dur) * 100);
+      if (timeEl) timeEl.textContent = `${formatTime(cur)} / ${formatTime(dur)}`;
+    };
+
+    if (playPauseBtn) {
+      playPauseBtn.onclick = () => {
+        if (video.hidden) return;
+        if (video.paused) video.play().catch(() => {});
+        else video.pause();
+      };
+    }
+    if (manualBtn) {
+      manualBtn.onclick = () => {
+        video.play().then(() => { manualBtn.hidden = true; }).catch(() => {});
+      };
+    }
+    if (muteBtn) {
+      muteBtn.onclick = () => {
+        video.muted = !video.muted;
+        muteBtn.textContent = video.muted ? '🔇' : '🔊';
+      };
+    }
+    if (progress) {
+      progress.oninput = () => {
+        if (video.duration > 0) {
+          video.currentTime = (Number(progress.value) / 100) * video.duration;
+        }
+      };
+    }
+
+    const closeBtn = this.$('#gcVideoCloseBtn');
+    const skipBtn = this.$('#gcVideoSkipBtn');
+    const fallbackCloseBtn = this.$('#gcVideoFallbackCloseBtn');
+    const backdrop = this.$('#gcVideoBackdrop');
+    if (closeBtn) closeBtn.onclick = () => this.closeGiftcodeVideoOverlay();
+    if (skipBtn) skipBtn.onclick = () => this.closeGiftcodeVideoOverlay();
+    if (fallbackCloseBtn) fallbackCloseBtn.onclick = () => this.closeGiftcodeVideoOverlay();
+    if (backdrop) backdrop.onclick = () => this.closeGiftcodeVideoOverlay();
+
+    video.src = src;
+    overlay.hidden = false;
+
+    try {
+      const p = video.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (manualBtn) manualBtn.hidden = true;
+          syncPlayBtn();
+        }).catch(() => {
+          if (!video.hidden && manualBtn) manualBtn.hidden = false;
+          syncPlayBtn();
+        });
+      }
+    } catch (_) {
+      if (manualBtn) manualBtn.hidden = false;
+      syncPlayBtn();
+    }
+  }
+
+  closeGiftcodeVideoOverlay() {
+    const overlay = this.$('#giftcodeVideoOverlay');
+    const video = this.$('#gcVideoPlayer');
+    if (video) {
+      try {
+        video.pause();
+        video.currentTime = 0;
+        video.removeAttribute('src');
+        video.load();
+      } catch (_) {}
+    }
+    if (overlay) overlay.hidden = true;
+    // Restore BGM ONLY if it was playing before the video opened
+    if (this.bgmPlayerView && typeof this.bgmPlayerView.restoreAfterVideo === 'function') {
+      this.bgmPlayerView.restoreAfterVideo();
+    }
   }
 
   applyTheme() {

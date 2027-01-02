@@ -24,9 +24,40 @@ function normalizeSettingsObj(raw) {
   return typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
 }
 
+// Maximum allowed byte length for user avatar Data URLs (~180 KB)
+export const MAX_AVATAR_URL_BYTES = 180 * 1024;
+
+export function validateAvatarUrl(raw) {
+  if (raw === undefined) return { ok: true, skip: true, value: undefined };
+  if (raw === null || raw === '') return { ok: true, skip: false, value: null };
+  if (typeof raw !== 'string') {
+    return { ok: false, status: 400, error: 'avatarUrl must be a string or null' };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, skip: false, value: null };
+  const bytes = Buffer.byteLength(trimmed, 'utf8');
+  if (bytes > MAX_AVATAR_URL_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      error: `Avatar image payload too large (${Math.round(bytes / 1024)} KB > ${Math.round(MAX_AVATAR_URL_BYTES / 1024)} KB max)`
+    };
+  }
+  const isSafeDataUrl = /^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/i.test(trimmed);
+  const isSafeHttpUrl = /^https:\/\/[^\s]+$/i.test(trimmed);
+  if (!isSafeDataUrl && !isSafeHttpUrl) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'avatarUrl must be a base64 png/jpeg/webp data URL or https URL'
+    };
+  }
+  return { ok: true, skip: false, value: trimmed };
+}
+
 // Fallback in-memory store for local testing without database connection string
 export const fallbackStore = {
-  resources: new Map(), // userId -> { user_id, gems: 1600, pity_counter: 0, total_spins: 0, total_exports: 0, is_admin: false, settings_json: {} }
+  resources: new Map(), // userId -> { user_id, gems: 1600, pity_counter: 0, total_spins: 0, total_exports: 0, is_admin: false, avatar_url: null, settings_json: {} }
   cards: new Map(),      // card_id -> card
   discoveredCharacters: new Map() // char_key -> discovered character record
 };
@@ -119,6 +150,7 @@ export async function ensureTables() {
             total_spins INTEGER NOT NULL DEFAULT 0,
             total_exports INTEGER NOT NULL DEFAULT 0,
             is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+            avatar_url TEXT,
             settings_json JSONB DEFAULT '{}'::jsonb,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -158,6 +190,11 @@ export async function ensureTables() {
         // Server-validated admin privilege column (never writable from client payloads).
         try {
           await sql`ALTER TABLE user_resources ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;`;
+        } catch (e) {}
+
+        // Profile avatar Data URL (resized webp/jpeg <= 180KB).
+        try {
+          await sql`ALTER TABLE user_resources ADD COLUMN IF NOT EXISTS avatar_url TEXT;`;
         } catch (e) {}
 
         // Add img_url column to user_cards if it doesn't exist (for migrations),
@@ -226,6 +263,7 @@ export async function getUserResources(userId, defaultGems = 1600) {
         total_spins: 0,
         total_exports: 0,
         is_admin: isAllowlistedAdmin(userId),
+        avatar_url: null,
         settings_json: { upgrade: normalizeUpgradeStateObj({}) },
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
@@ -247,7 +285,7 @@ export async function getUserResources(userId, defaultGems = 1600) {
   await ensureTables();
 
   const result = await sql`
-    SELECT user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, settings_json, created_at, updated_at
+    SELECT user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, avatar_url, settings_json, created_at, updated_at
     FROM user_resources
     WHERE user_id = ${userId}
     LIMIT 1;
@@ -270,10 +308,10 @@ export async function getUserResources(userId, defaultGems = 1600) {
   // If userId does not exist, initialize with default starting Gems and safe upgrade defaults
   const defaultSettingsStr = JSON.stringify({ upgrade: normalizeUpgradeStateObj({}) });
   const initRes = await sql`
-    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, settings_json)
-    VALUES (${userId}, '', ${defaultGems}, 0, 0, 0, FALSE, ${defaultSettingsStr}::jsonb)
+    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, avatar_url, settings_json)
+    VALUES (${userId}, '', ${defaultGems}, 0, 0, 0, FALSE, NULL, ${defaultSettingsStr}::jsonb)
     ON CONFLICT (user_id) DO UPDATE SET updated_at = CURRENT_TIMESTAMP
-    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, settings_json, created_at, updated_at;
+    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, avatar_url, settings_json, created_at, updated_at;
   `;
   const initRows = getRows(initRes);
   const initSettings = normalizeSettingsObj(initRows[0] && initRows[0].settings_json);
@@ -289,8 +327,11 @@ export async function getUserResources(userId, defaultGems = 1600) {
   };
 }
 
-export async function updateUserResources(userId, { user_name, gems, pity_counter, total_spins, total_exports, settings_json, settings }) {
+export async function updateUserResources(userId, { user_name, gems, pity_counter, total_spins, total_exports, avatar_url, settings_json, settings }) {
   if (!userId) return null;
+
+  const hasAvatar = avatar_url !== undefined;
+  const cleanAvatar = hasAvatar ? (avatar_url === null || avatar_url === '' ? null : String(avatar_url)) : undefined;
 
   const hasSettings = (settings_json !== undefined && settings_json !== null) || (settings !== undefined && settings !== null);
   let incomingSettings = hasSettings ? normalizeSettingsObj(settings_json !== undefined ? settings_json : settings) : null;
@@ -313,6 +354,7 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
         total_spins: 0,
         total_exports: 0,
         is_admin: isAllowlistedAdmin(userId),
+        avatar_url: null,
         settings_json: { upgrade: normalizeUpgradeStateObj({}) },
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
@@ -324,6 +366,7 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
     if (pity_counter !== undefined && pity_counter !== null) current.pity_counter = Number(pity_counter);
     if (total_spins !== undefined && total_spins !== null) current.total_spins = Number(total_spins);
     if (total_exports !== undefined && total_exports !== null) current.total_exports = Number(total_exports);
+    if (hasAvatar) current.avatar_url = cleanAvatar;
     if (incomingSettings !== null) {
       const merged = {
         ...normalizeSettingsObj(current.settings_json),
@@ -351,7 +394,7 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
   // Upsert user_resources — merge settings_json so partial syncs never wipe saved settings.
   // Never writes is_admin from client requests.
   const res = await sql`
-    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, settings_json, updated_at)
+    INSERT INTO user_resources (user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, avatar_url, settings_json, updated_at)
     VALUES (
       ${userId},
       COALESCE(${user_name !== undefined && user_name !== null ? String(user_name) : null}, ''),
@@ -360,6 +403,7 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
       COALESCE(${total_spins !== undefined && total_spins !== null ? Number(total_spins) : null}, 0),
       COALESCE(${total_exports !== undefined && total_exports !== null ? Number(total_exports) : null}, 0),
       FALSE,
+      ${hasAvatar ? cleanAvatar : null},
       COALESCE(${settingsJsonStr}::jsonb, '{}'::jsonb),
       CURRENT_TIMESTAMP
     )
@@ -369,12 +413,13 @@ export async function updateUserResources(userId, { user_name, gems, pity_counte
       pity_counter = CASE WHEN ${pity_counter !== undefined && pity_counter !== null} THEN ${Number(pity_counter)} ELSE user_resources.pity_counter END,
       total_spins = CASE WHEN ${total_spins !== undefined && total_spins !== null} THEN ${Number(total_spins)} ELSE user_resources.total_spins END,
       total_exports = CASE WHEN ${total_exports !== undefined && total_exports !== null} THEN ${Number(total_exports)} ELSE user_resources.total_exports END,
+      avatar_url = CASE WHEN ${hasAvatar} THEN ${hasAvatar ? cleanAvatar : null} ELSE user_resources.avatar_url END,
       settings_json = CASE
         WHEN ${settingsJsonStr !== null} THEN COALESCE(user_resources.settings_json, '{}'::jsonb) || COALESCE(${settingsJsonStr}::jsonb, '{}'::jsonb)
         ELSE COALESCE(user_resources.settings_json, '{}'::jsonb)
       END,
       updated_at = CURRENT_TIMESTAMP
-    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, settings_json, created_at, updated_at;
+    RETURNING user_id, user_name, gems, pity_counter, total_spins, total_exports, is_admin, avatar_url, settings_json, created_at, updated_at;
   `;
   const rows = getRows(res);
   const savedSettings = normalizeSettingsObj(rows[0] && rows[0].settings_json);
@@ -1242,10 +1287,12 @@ export async function seedFamousFiguresIfMissing({ force = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Atomic Card-to-Upgrade-Ticket Exchange
+// Atomic Card-to-Upgrade-Ticket Exchange (Option B — 6-Tier Ladder)
 // Recipes:
-//   'rare_10_to_1':  10 RARE   -> +1 Upgrade Ticket
-//   'myth_1_to_10':   1 MYTHIC -> +10 Upgrade Tickets
+//   'rare_10_to_1':      10 RARE      -> +1 Upgrade Ticket
+//   'epic_5_to_1':        5 EPIC      -> +1 Upgrade Ticket
+//   'legendary_1_to_2':   1 LEGENDARY -> +2 Upgrade Tickets
+//   'myth_1_to_10':       1 MYTHIC    -> +10 Upgrade Tickets
 // Executes inside a single Postgres transaction (BEGIN/COMMIT/ROLLBACK) with
 // ownership verification, exact rarity verification, idempotency cache, and
 // per-card / per-user concurrency locks.
@@ -1257,6 +1304,18 @@ export const UPGRADE_EXCHANGE_RECIPES = Object.freeze({
     requiredCount: 10,
     ticketsAwarded: 1
   },
+  epic_5_to_1: {
+    id: 'epic_5_to_1',
+    requiredRarity: 'epic',
+    requiredCount: 5,
+    ticketsAwarded: 1
+  },
+  legendary_1_to_2: {
+    id: 'legendary_1_to_2',
+    requiredRarity: 'legendary',
+    requiredCount: 1,
+    ticketsAwarded: 2
+  },
   myth_1_to_10: {
     id: 'myth_1_to_10',
     requiredRarity: 'myth',
@@ -1267,9 +1326,11 @@ export const UPGRADE_EXCHANGE_RECIPES = Object.freeze({
 
 function normalizeCardRarityForExchange(raw) {
   const r = String(raw || '').trim().toLowerCase();
-  if (r === 'mythic' || r === 'myth') return 'myth';
-  if (r === 'rare') return 'rare';
-  if (r === 'mid') return 'mid';
+  if (r === 'mythic' || r === 'myth' || r === 'limit') return 'myth';
+  if (r === 'legendary' || r === 'legend') return 'legendary';
+  if (r === 'epic') return 'epic';
+  if (r === 'rare' || r === 'covert') return 'rare';
+  if (r === 'uncommon' || r === 'mid') return 'uncommon';
   return 'common';
 }
 

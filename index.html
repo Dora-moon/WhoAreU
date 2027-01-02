@@ -4,7 +4,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Who Are You (WAY) — The Fate Gacha Game</title>
+    <title>Who Are You</title>
     <link rel="icon" type="image/png" href="assets/icons/iconhead.png">
     <link rel="apple-touch-icon" href="assets/icons/iconhead.png">
     <meta name="theme-color" content="#1e1e2d">
@@ -29,7 +29,7 @@
         <div class="brand" id="logo" role="button" tabindex="0" title="Về trang Gacha / Back to Gacha" aria-label="WAY — Who Are You (Back to Gacha)">
             <img src="assets/icons/iconbody.png" alt="WAY Logo" class="brand-logo-img">
             <div class="brand-text">
-                <h1 class="brand-title"><span class="brand-way">WAY</span><span class="brand-sep">·</span><span class="brand-full">Who Are You</span></h1>
+                <h1 class="brand-title"><span class="brand-way">WAU</span><span class="brand-sep">·</span><span class="brand-full">Who Are You</span></h1>
                 <p class="sub brand-sub" data-i18n="subtitle">The Fate Gacha Game</p>
             </div>
         </div>
@@ -102,301 +102,301 @@
     <main id="spaMain">
         <!-- ======================== TAB 1: GACHA ======================== -->
         <section class="app-view is-active" id="gachaView" data-tab="gacha" aria-label="Gacha View">
-        <!-- 2-Column Cartoon Dashboard -->
-        <div class="dashboard-2col">
-            <!-- Left Column: CS:GO Horizontal Roulette & Main Action -->
-            <div class="col-left">
-                <!-- Roulette Spin Stage Panel -->
-                <section class="panel stage" id="stage">
-                    <!-- Big Vibrant SPIN 1X and SPIN 10X Cartoon Action Buttons -->
-                    <div class="spin-actions">
-                        <button class="pull pull-1x" id="pullBtn" type="button">
+            <!-- 2-Column Cartoon Dashboard -->
+            <div class="dashboard-2col">
+                <!-- Left Column: CS:GO Horizontal Roulette & Main Action -->
+                <div class="col-left">
+                    <!-- Roulette Spin Stage Panel -->
+                    <section class="panel stage" id="stage">
+                        <!-- Big Vibrant SPIN 1X and SPIN 10X Cartoon Action Buttons -->
+                        <div class="spin-actions">
+                            <button class="pull pull-1x" id="pullBtn" type="button">
               <span>🎲</span> <span data-i18n="pull1x">SPIN 1X</span> <span class="cost-pill" id="spin1xCostBadge">130 💎</span>
             </button>
-                        <button class="pull pull-10x" id="pull10xBtn" type="button">
+                            <button class="pull pull-10x" id="pull10xBtn" type="button">
               <span>⚡</span> <span data-i18n="pull10x">SPIN 10X</span> <span class="ticket-pill" id="ticketBadge">🎟️ 0</span>
             </button>
-                    </div>
+                        </div>
 
-                    <!-- Active Luck Buff Pill -->
-                    <div class="active-buff-wrap">
-                        <div class="active-buff-pill" id="activeLuckBuffPill" hidden></div>
-                    </div>
+                        <!-- Active Luck Buff Pill -->
+                        <div class="active-buff-wrap">
+                            <div class="active-buff-pill" id="activeLuckBuffPill" hidden></div>
+                        </div>
 
-                    <!-- Pity Stamina Tokens Bar -->
-                    <div class="pity-container">
-                        <span class="pity-label" data-i18n="pityL">Pity:</span>
-                        <div class="pity" id="pity"></div>
-                    </div>
+                        <!-- Pity Stamina Tokens Bar -->
+                        <div class="pity-container">
+                            <span class="pity-label" data-i18n="pityL">Pity:</span>
+                            <div class="pity" id="pity"></div>
+                        </div>
 
-                    <div class="status" id="status"></div>
+                        <div class="status" id="status"></div>
 
-                    <!-- CS:GO Horizontal Roulette Wheel -->
-                    <div class="wheel" id="wheelVp">
-                        <div class="ptr"></div>
-                        <div class="track" id="track"></div>
-                    </div>
-                </section>
+                        <!-- CS:GO Horizontal Roulette Wheel -->
+                        <div class="wheel" id="wheelVp">
+                            <div class="ptr"></div>
+                            <div class="track" id="track"></div>
+                        </div>
+                    </section>
 
-                <!-- Result Fate Card Panel (Hidden until gacha roll completes) -->
-                <section class="panel" id="result" hidden>
-                    <div class="rcard gacha-card dossier-card t-common" id="rcard">
-                        <div class="rban" id="rBan"></div>
-                        <div class="rbody dossier-card-content">
-                            <div>
-                                <div class="rimg" id="rImg"></div>
-                            </div>
-                            <div class="rinfo">
-                                <h2 id="rName"></h2>
-                                <div class="rmeta" id="rMeta"></div>
-                                <p class="rdesc" id="rDesc"></p>
-                                <div class="rsum" id="rSum"></div>
-                                <div class="score">
-                                    <div class="big" id="rScore"></div>
-                                    <div class="bars" id="rBars"></div>
+                    <!-- Result Fate Card Panel (Hidden until gacha roll completes) -->
+                    <section class="panel" id="result" hidden>
+                        <div class="rcard gacha-card dossier-card t-common" id="rcard">
+                            <div class="rban" id="rBan"></div>
+                            <div class="rbody dossier-card-content">
+                                <div>
+                                    <div class="rimg" id="rImg"></div>
                                 </div>
-                                <div class="acts">
-                                    <button class="btn" id="btnWeave" type="button" data-i18n="weave"></button>
-                                    <a class="btn ghost" id="rLink" target="_blank" rel="noopener"></a>
-                                    <span class="badge" id="rSrc"></span>
+                                <div class="rinfo">
+                                    <h2 id="rName"></h2>
+                                    <div class="rmeta" id="rMeta"></div>
+                                    <p class="rdesc" id="rDesc"></p>
+                                    <div class="rsum" id="rSum"></div>
+                                    <div class="score">
+                                        <div class="big" id="rScore"></div>
+                                        <div class="bars" id="rBars"></div>
+                                    </div>
+                                    <div class="acts">
+                                        <button class="btn" id="btnWeave" type="button" data-i18n="weave"></button>
+                                        <a class="btn ghost" id="rLink" target="_blank" rel="noopener"></a>
+                                        <span class="badge" id="rSrc"></span>
+                                    </div>
                                 </div>
                             </div>
                         </div>
-                    </div>
-                </section>
+                    </section>
 
-                <!-- Story Engine Overlay Panel (Elevated Top Modal) -->
-                <div class="story-backdrop" id="storyBackdrop" hidden></div>
-                <section class="panel story-overlay" id="storySec" hidden role="dialog" aria-modal="true" aria-label="Story Engine">
-                    <div class="shead">
-                        <h2 data-i18n="storyH"></h2>
-                        <div class="shead-tools">
-                            <span class="hearts-pill" id="storyHearts" title="Remaining Hearts">❤️❤️❤️ 3/3</span>
-                            <span class="badge" id="modeBadge"></span>
-                            <button class="btn-skip-anim" id="btnSkipAnim" type="button" data-i18n="skipAnim">⏩ Skip Animation</button>
-                            <button class="btn-minimize-story" id="btnMinimizeStory" type="button" title="Ẩn tạm thời cốt truyện" data-i18n="minimizeStory">− Ẩn cốt truyện</button>
-                            <button class="ib close-btn modal-close" id="btnCloseStory" type="button" title="Đóng truyện / Close Story" aria-label="Close">✕</button>
-                        </div>
-                    </div>
-                    <div class="loader" id="storyLoader" hidden>
-                        <span class="spin"></span>
-                        <span data-i18n="loading"></span>
-                    </div>
-                    <div id="storyDialogueHeader"></div>
-                    <div class="bot-intervene-bar" id="botInterveneBar">
-                        <button class="btn ghost sm bot-intervene-btn" id="btnBotIntervene" type="button">🤖 Gọi Lumi can thiệp (15%)</button>
-                        <button class="btn ghost sm bot-intervene-btn" id="btnBotInterveneGuaranteed" type="button" title="Dùng 50 Fate Dust để chắc chắn can thiệp">✨ Bảo đảm (50 Dust)</button>
-                    </div>
-                    <div id="botInterventionBox" class="bot-intervention-box" hidden></div>
-                    <div id="storyBody"></div>
-                    <div id="choices" hidden>
-                        <h3 data-i18n="butterfly"></h3>
-                        <div id="choiceBtns" class="choices-grid"></div>
-                    </div>
-                    <div id="storyHeartPrompt" class="story-heart-prompt" hidden></div>
-                    <div class="itembox" id="itemBox" hidden></div>
-                    <!-- Mini-Game Arena (revealed by StoryController when a chapter branches into a mini-game) -->
-                    <div class="minigame-arena" id="minigameArena" hidden>
-                        <!-- Mission Context Banner -->
-                        <div class="minigame-mission-banner">
-                            <div class="mission-avatar" id="minigameMissionAvatar" hidden></div>
-                            <div class="mission-info">
-                                <h3 id="minigameMissionTitle"></h3>
-                                <p id="minigameObjectiveHint" class="minigame-hint"></p>
+                    <!-- Story Engine Overlay Panel (Elevated Top Modal) -->
+                    <div class="story-backdrop" id="storyBackdrop" hidden></div>
+                    <section class="panel story-overlay" id="storySec" hidden role="dialog" aria-modal="true" aria-label="Story Engine">
+                        <div class="shead">
+                            <h2 data-i18n="storyH"></h2>
+                            <div class="shead-tools">
+                                <span class="hearts-pill" id="storyHearts" title="Remaining Hearts">❤️❤️❤️ 3/3</span>
+                                <span class="badge" id="modeBadge"></span>
+                                <button class="btn-skip-anim" id="btnSkipAnim" type="button" data-i18n="skipAnim">⏩ Skip Animation</button>
+                                <button class="btn-minimize-story" id="btnMinimizeStory" type="button" title="Ẩn tạm thời cốt truyện" data-i18n="minimizeStory">− Ẩn cốt truyện</button>
+                                <button class="ib close-btn modal-close" id="btnCloseStory" type="button" title="Đóng truyện / Close Story" aria-label="Close">✕</button>
                             </div>
                         </div>
-                        <div class="minigame-head">
-                            <span class="badge" id="minigameBadge">🎯 Mini-Game</span>
-                            <h3 id="minigameTitle"></h3>
+                        <div class="loader" id="storyLoader" hidden>
+                            <span class="spin"></span>
+                            <span data-i18n="loading"></span>
                         </div>
-                        <canvas id="minigameCanvas" width="640" height="360"></canvas>
-                        <div class="minigame-hud">
-                            <span id="minigameScore">Score: 0</span>
-                            <span id="minigameHearts" class="hearts-pill sm">❤️❤️❤️ 3/3</span>
-                            <span id="minigameTimer">Time: 0s</span>
+                        <div id="storyDialogueHeader"></div>
+                        <div class="bot-intervene-bar" id="botInterveneBar">
+                            <button class="btn ghost sm bot-intervene-btn" id="btnBotIntervene" type="button">🤖 Gọi Lumi can thiệp (15%)</button>
+                            <button class="btn ghost sm bot-intervene-btn" id="btnBotInterveneGuaranteed" type="button" title="Dùng 50 Fate Dust để chắc chắn can thiệp">✨ Bảo đảm (50 Dust)</button>
                         </div>
-                        <div class="minigame-controls">
-                            <button class="btn" id="minigameStart" type="button">▶ Start</button>
-                            <button class="btn ghost" id="minigameSkip" type="button" data-i18n="skipAnim">⏭ Skip</button>
+                        <div id="botInterventionBox" class="bot-intervention-box" hidden></div>
+                        <div id="storyBody"></div>
+                        <div id="choices" hidden>
+                            <h3 data-i18n="butterfly"></h3>
+                            <div id="choiceBtns" class="choices-grid"></div>
                         </div>
-                        <p class="minigame-hint" id="minigameHint"></p>
-                    </div>
-                    <div class="acts" id="afterStory" hidden>
-                        <button class="btn" id="btnPaper" type="button"></button>
-                        <button class="btn" id="btnHolo" type="button"></button>
-                        <button class="btn ghost" id="btnCopy" type="button" data-i18n="copyStory"></button>
-                        <button class="btn ghost" id="btnAgain" type="button" data-i18n="again"></button>
-                    </div>
-                    <p class="hint" data-i18n="skipTip"></p>
-                </section>
-            </div>
+                        <div id="storyHeartPrompt" class="story-heart-prompt" hidden></div>
+                        <div class="itembox" id="itemBox" hidden></div>
+                        <!-- Mini-Game Arena (revealed by StoryController when a chapter branches into a mini-game) -->
+                        <div class="minigame-arena" id="minigameArena" hidden>
+                            <!-- Mission Context Banner -->
+                            <div class="minigame-mission-banner">
+                                <div class="mission-avatar" id="minigameMissionAvatar" hidden></div>
+                                <div class="mission-info">
+                                    <h3 id="minigameMissionTitle"></h3>
+                                    <p id="minigameObjectiveHint" class="minigame-hint"></p>
+                                </div>
+                            </div>
+                            <div class="minigame-head">
+                                <span class="badge" id="minigameBadge">🎯 Mini-Game</span>
+                                <h3 id="minigameTitle"></h3>
+                            </div>
+                            <canvas id="minigameCanvas" width="640" height="360"></canvas>
+                            <div class="minigame-hud">
+                                <span id="minigameScore">Score: 0</span>
+                                <span id="minigameHearts" class="hearts-pill sm">❤️❤️❤️ 3/3</span>
+                                <span id="minigameTimer">Time: 0s</span>
+                            </div>
+                            <div class="minigame-controls">
+                                <button class="btn" id="minigameStart" type="button">▶ Start</button>
+                                <button class="btn ghost" id="minigameSkip" type="button" data-i18n="skipAnim">⏭ Skip</button>
+                            </div>
+                            <p class="minigame-hint" id="minigameHint"></p>
+                        </div>
+                        <div class="acts" id="afterStory" hidden>
+                            <button class="btn" id="btnPaper" type="button"></button>
+                            <button class="btn" id="btnHolo" type="button"></button>
+                            <button class="btn ghost" id="btnCopy" type="button" data-i18n="copyStory"></button>
+                            <button class="btn ghost" id="btnAgain" type="button" data-i18n="again"></button>
+                        </div>
+                        <p class="hint" data-i18n="skipTip"></p>
+                    </section>
+                </div>
 
-            <!-- Right Column: Target Filter Console -->
-            <div class="col-right">
-                <section class="panel" id="pTarget">
-                    <h2 data-i18n="targetH">🎯 Target Filter Console</h2>
-                    <div class="target-console">
-                        <!-- 0. Universe Scope Card (Expanded by default) -->
-                        <div class="target-card" id="tcUniverse">
-                            <div class="tfh">
-                                <label class="card-title" for="universeScope" id="lblUniverse" data-i18n="universeL">Phạm vi Vũ trụ</label>
-                                <span class="tfb">
+                <!-- Right Column: Target Filter Console -->
+                <div class="col-right">
+                    <section class="panel" id="pTarget">
+                        <h2 data-i18n="targetH">🎯 Target Filter Console</h2>
+                        <div class="target-console">
+                            <!-- 0. Universe Scope Card (Expanded by default) -->
+                            <div class="target-card" id="tcUniverse">
+                                <div class="tfh">
+                                    <label class="card-title" for="universeScope" id="lblUniverse" data-i18n="universeL">Phạm vi Vũ trụ</label>
+                                    <span class="tfb">
                   <button class="mini sm" data-roll="universe" type="button" data-i18n-title="diceTip">🎲</button>
                   <button class="mini sm lock" data-lock="universe" type="button">🔓</button>
                 </span>
+                                </div>
+                                <select id="universeScope" aria-labelledby="lblUniverse"></select>
                             </div>
-                            <select id="universeScope" aria-labelledby="lblUniverse"></select>
-                        </div>
 
-                        <!-- 4. Country / Origin Card (Expanded by default) -->
-                        <div class="target-card" id="tcCountry">
-                            <div class="tfh">
-                                <label class="card-title" for="country" id="lblCountry" data-i18n="countryL">Country / Origin</label>
-                                <span class="tfb">
+                            <!-- 4. Country / Origin Card (Expanded by default) -->
+                            <div class="target-card" id="tcCountry">
+                                <div class="tfh">
+                                    <label class="card-title" for="country" id="lblCountry" data-i18n="countryL">Country / Origin</label>
+                                    <span class="tfb">
                   <button class="mini sm" data-roll="country" type="button" data-i18n-title="diceTip">🎲</button>
                   <button class="mini sm lock" data-lock="country" type="button">🔓</button>
                 </span>
+                                </div>
+                                <input type="text" id="countrySearchInput" placeholder="🔍 Gõ tên nước để lọc nhanh..." class="country-search-input" aria-label="Search countries">
+                                <select id="country" aria-labelledby="lblCountry"></select>
                             </div>
-                            <input type="text" id="countrySearchInput" placeholder="🔍 Gõ tên nước để lọc nhanh..." class="country-search-input" aria-label="Search countries">
-                            <select id="country" aria-labelledby="lblCountry"></select>
-                        </div>
 
-                        <!-- Collapsible Accordion: Identity & Beliefs (Collapsed by default) -->
-                        <details class="filter-accordion" id="accIdentity">
-                            <summary class="filter-accordion-summary">
-                                <span>👤 Giới tính, Dân tộc &amp; Tôn giáo</span>
-                                <span class="filter-summary-pill" id="sumIdentity">Any · Any · Any</span>
-                            </summary>
-                            <div class="filter-accordion-body">
-                                <!-- Target Gender Identity Card -->
-                                <div class="target-card">
-                                    <div class="tfh">
-                                        <label class="card-title" for="tGender" id="lblTGender" data-i18n="tgenderL">Target Gender Identity</label>
-                                        <span class="tfb">
+                            <!-- Collapsible Accordion: Identity & Beliefs (Collapsed by default) -->
+                            <details class="filter-accordion" id="accIdentity">
+                                <summary class="filter-accordion-summary">
+                                    <span>👤 Giới tính, Dân tộc &amp; Tôn giáo</span>
+                                    <span class="filter-summary-pill" id="sumIdentity">Any · Any · Any</span>
+                                </summary>
+                                <div class="filter-accordion-body">
+                                    <!-- Target Gender Identity Card -->
+                                    <div class="target-card">
+                                        <div class="tfh">
+                                            <label class="card-title" for="tGender" id="lblTGender" data-i18n="tgenderL">Target Gender Identity</label>
+                                            <span class="tfb">
                           <button class="mini sm" data-roll="tgender" type="button" data-i18n-title="diceTip">🎲</button>
                           <button class="mini sm lock" data-lock="tgender" type="button">🔓</button>
                         </span>
+                                        </div>
+                                        <select id="tGender" aria-labelledby="lblTGender"></select>
                                     </div>
-                                    <select id="tGender" aria-labelledby="lblTGender"></select>
-                                </div>
 
-                                <!-- Ethnicity / Heritage Card -->
-                                <div class="target-card">
-                                    <div class="tfh">
-                                        <label class="card-title" for="ethnicity" id="lblEthnicity" data-i18n="ethnicityL">Ethnicity / Heritage</label>
-                                        <span class="tfb">
+                                    <!-- Ethnicity / Heritage Card -->
+                                    <div class="target-card">
+                                        <div class="tfh">
+                                            <label class="card-title" for="ethnicity" id="lblEthnicity" data-i18n="ethnicityL">Ethnicity / Heritage</label>
+                                            <span class="tfb">
                           <button class="mini sm" data-roll="ethnicity" type="button" data-i18n-title="diceTip">🎲</button>
                           <button class="mini sm lock" data-lock="ethnicity" type="button">🔓</button>
                         </span>
+                                        </div>
+                                        <select id="ethnicity" aria-labelledby="lblEthnicity"></select>
+                                        <input id="ethnicityCustom" hidden maxlength="50" style="margin-top:8px" data-i18n-ph="customEthnicityPh" placeholder="Nhập sắc tộc tùy chỉnh...">
                                     </div>
-                                    <select id="ethnicity" aria-labelledby="lblEthnicity"></select>
-                                    <input id="ethnicityCustom" hidden maxlength="50" style="margin-top:8px" data-i18n-ph="customEthnicityPh" placeholder="Nhập sắc tộc tùy chỉnh...">
-                                </div>
 
-                                <!-- Religion / Beliefs Card -->
-                                <div class="target-card">
-                                    <div class="tfh">
-                                        <label class="card-title" for="religion" id="lblReligion" data-i18n="religionL">Religion / Beliefs</label>
-                                        <span class="tfb">
+                                    <!-- Religion / Beliefs Card -->
+                                    <div class="target-card">
+                                        <div class="tfh">
+                                            <label class="card-title" for="religion" id="lblReligion" data-i18n="religionL">Religion / Beliefs</label>
+                                            <span class="tfb">
                           <button class="mini sm" data-roll="religion" type="button" data-i18n-title="diceTip">🎲</button>
                           <button class="mini sm lock" data-lock="religion" type="button">🔓</button>
                         </span>
+                                        </div>
+                                        <select id="religion" aria-labelledby="lblReligion"></select>
                                     </div>
-                                    <select id="religion" aria-labelledby="lblReligion"></select>
                                 </div>
-                            </div>
-                        </details>
+                            </details>
 
-                        <!-- Collapsible Accordion: Era & Skin Tone (Collapsed by default) -->
-                        <details class="filter-accordion" id="accEraSkin">
-                            <summary class="filter-accordion-summary">
-                                <span>⏳ Năm sinh &amp; Màu da</span>
-                                <span class="filter-summary-pill" id="sumEraSkin">1900+ · #c68642</span>
-                            </summary>
-                            <div class="filter-accordion-body">
-                                <!-- Historical Dual-Range Era Slider Card -->
-                                <div class="target-card">
-                                    <div class="tfh">
-                                        <label class="card-title" for="fEraFrom" id="lblEra">Mốc lịch sử: <output id="eraOut">500–2026</output></label>
-                                        <span class="tfb">
+                            <!-- Collapsible Accordion: Era & Skin Tone (Collapsed by default) -->
+                            <details class="filter-accordion" id="accEraSkin">
+                                <summary class="filter-accordion-summary">
+                                    <span>⏳ Năm sinh &amp; Màu da</span>
+                                    <span class="filter-summary-pill" id="sumEraSkin">1900+ · #c68642</span>
+                                </summary>
+                                <div class="filter-accordion-body">
+                                    <!-- Historical Dual-Range Era Slider Card -->
+                                    <div class="target-card">
+                                        <div class="tfh">
+                                            <label class="card-title" for="fEraFrom" id="lblEra">Mốc lịch sử: <output id="eraOut">500–2026</output></label>
+                                            <span class="tfb">
                           <button class="mini sm" data-roll="era" type="button" data-i18n-title="diceTip">🎲</button>
                           <button class="mini sm lock" data-lock="era" type="button">🔓</button>
                         </span>
-                                    </div>
-                                    <div class="dual-range-wrap" id="eraDualRange">
-                                        <div class="dual-range-sliders">
-                                            <input type="range" id="eraFromRange" min="500" max="2026" step="1" value="500" aria-label="Era min year slider">
-                                            <input type="range" id="eraToRange" min="500" max="2026" step="1" value="2026" aria-label="Era max year slider">
                                         </div>
-                                        <div class="dual-range-inputs" style="display:flex;gap:8px;align-items:center;margin-top:6px">
-                                            <input type="number" id="fEraFrom" min="500" max="2026" step="1" value="500" aria-label="Era from year" style="width:90px">
-                                            <span>–</span>
-                                            <input type="number" id="fEraTo" min="500" max="2026" step="1" value="2026" aria-label="Era to year" style="width:90px">
-                                            <span id="eraTypeTag" class="badge" data-type="real" data-confidence="verified" hidden>real</span>
+                                        <div class="dual-range-wrap" id="eraDualRange">
+                                            <div class="dual-range-sliders">
+                                                <input type="range" id="eraFromRange" min="500" max="2026" step="1" value="500" aria-label="Era min year slider">
+                                                <input type="range" id="eraToRange" min="500" max="2026" step="1" value="2026" aria-label="Era max year slider">
+                                            </div>
+                                            <div class="dual-range-inputs" style="display:flex;gap:8px;align-items:center;margin-top:6px">
+                                                <input type="number" id="fEraFrom" min="500" max="2026" step="1" value="500" aria-label="Era from year" style="width:90px">
+                                                <span>–</span>
+                                                <input type="number" id="fEraTo" min="500" max="2026" step="1" value="2026" aria-label="Era to year" style="width:90px">
+                                                <span id="eraTypeTag" class="badge" data-type="real" data-confidence="verified" hidden>real</span>
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
 
-                                <!-- Skin Tone Card -->
-                                <div class="target-card">
-                                    <div class="tfh">
-                                        <span class="card-title" id="lblSkin">Skin Tone: <span id="skinOut" class="mono">rgb(198, 134, 66)</span></span>
-                                        <span class="tfb">
+                                    <!-- Skin Tone Card -->
+                                    <div class="target-card">
+                                        <div class="tfh">
+                                            <span class="card-title" id="lblSkin">Skin Tone: <span id="skinOut" class="mono">rgb(198, 134, 66)</span></span>
+                                            <span class="tfb">
                           <button class="mini sm" data-roll="skin" type="button" data-i18n-title="diceTip">🎲</button>
                           <button class="mini sm lock" data-lock="skin" type="button">🔓</button>
                         </span>
-                                    </div>
-                                    <div class="row">
-                                        <input type="color" id="skin" value="#c68642" aria-labelledby="lblSkin">
-                                        <div class="presets" id="presets"></div>
+                                        </div>
+                                        <div class="row">
+                                            <input type="color" id="skin" value="#c68642" aria-labelledby="lblSkin">
+                                            <div class="presets" id="presets"></div>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-                        </details>
+                            </details>
 
-                        <!-- Collapsible Accordion: Quirk & Absurdity (Collapsed by default) -->
-                        <details class="filter-accordion" id="accVibe">
-                            <summary class="filter-accordion-summary">
-                                <span>🎭 Sở thích &amp; Độ ảo hóa</span>
-                                <span class="filter-summary-pill" id="sumVibe">50%</span>
-                            </summary>
-                            <div class="filter-accordion-body">
-                                <!-- Custom Trait & Quirk Card -->
-                                <div class="target-card">
-                                    <div class="tfh">
-                                        <label class="card-title" for="trait" id="lblTrait" data-i18n="traitL">Custom Trait &amp; Weird Hobby</label>
-                                        <span class="tfb">
+                            <!-- Collapsible Accordion: Quirk & Absurdity (Collapsed by default) -->
+                            <details class="filter-accordion" id="accVibe">
+                                <summary class="filter-accordion-summary">
+                                    <span>🎭 Sở thích &amp; Độ ảo hóa</span>
+                                    <span class="filter-summary-pill" id="sumVibe">50%</span>
+                                </summary>
+                                <div class="filter-accordion-body">
+                                    <!-- Custom Trait & Quirk Card -->
+                                    <div class="target-card">
+                                        <div class="tfh">
+                                            <label class="card-title" for="trait" id="lblTrait" data-i18n="traitL">Custom Trait &amp; Weird Hobby</label>
+                                            <span class="tfb">
                           <button class="mini sm" data-roll="trait" type="button" data-i18n-title="diceTip">🎲</button>
                           <button class="mini sm lock" data-lock="trait" type="button">🔓</button>
                         </span>
+                                        </div>
+                                        <input id="trait" maxlength="80" autocomplete="off" data-i18n-ph="traitPh" aria-labelledby="lblTrait">
                                     </div>
-                                    <input id="trait" maxlength="80" autocomplete="off" data-i18n-ph="traitPh" aria-labelledby="lblTrait">
-                                </div>
 
-                                <!-- Story Absurdity Slider Card -->
-                                <div class="target-card">
-                                    <div class="tfh">
-                                        <label class="card-title" for="absurd" id="lblAbsurd">Story Absurdity Level: <output id="absOut">50%</output></label>
-                                        <span class="tfb">
+                                    <!-- Story Absurdity Slider Card -->
+                                    <div class="target-card">
+                                        <div class="tfh">
+                                            <label class="card-title" for="absurd" id="lblAbsurd">Story Absurdity Level: <output id="absOut">50%</output></label>
+                                            <span class="tfb">
                           <button class="mini sm" data-roll="absurd" type="button" data-i18n-title="diceTip">🎲</button>
                           <button class="mini sm lock" data-lock="absurd" type="button">🔒</button>
                         </span>
+                                        </div>
+                                        <input type="range" id="absurd" min="0" max="100" value="50" aria-labelledby="lblAbsurd">
+                                        <p class="absdesc" id="absDesc"></p>
                                     </div>
-                                    <input type="range" id="absurd" min="0" max="100" value="50" aria-labelledby="lblAbsurd">
-                                    <p class="absdesc" id="absDesc"></p>
                                 </div>
-                            </div>
-                        </details>
+                            </details>
 
-                        <!-- Action Buttons: Random All & Unlock All -->
-                        <div class="acts">
-                            <button class="btn" id="randAll" type="button" data-i18n="randomAll">🎲 Gacha Random All</button>
-                            <button class="btn ghost" id="unlockAll" type="button" data-i18n="unlockAll">🔓 Unlock All</button>
+                            <!-- Action Buttons: Random All & Unlock All -->
+                            <div class="acts">
+                                <button class="btn" id="randAll" type="button" data-i18n="randomAll">🎲 Gacha Random All</button>
+                                <button class="btn ghost" id="unlockAll" type="button" data-i18n="unlockAll">🔓 Unlock All</button>
+                            </div>
                         </div>
-                    </div>
-                </section>
+                    </section>
+                </div>
             </div>
-        </div>
         </section>
 
         <!-- ======================== TAB 2: INVENTORY (Kho đồ) ======================== -->
@@ -584,6 +584,14 @@
                     <span data-i18n="bgmEnabledL">Nhạc nền (Background Music)</span>
                     <input id="sBgmEnabled" type="checkbox" checked>
                 </label>
+                <label class="settings-toggle-row" for="sMusicVisualizer">
+                    <span data-i18n="musicVisualizerL">📶 Hiệu ứng nhịp nhạc lên xuống</span>
+                    <input id="sMusicVisualizer" type="checkbox">
+                </label>
+                <label class="settings-toggle-row" for="sBottomVisualizer">
+                    <span data-i18n="bottomVisualizerL">🌊 Dải sóng nhạc đáy màn hình</span>
+                    <input id="sBottomVisualizer" type="checkbox">
+                </label>
                 <label class="settings-toggle-row" for="sBotEnabled">
                     <span>Trợ lý đồng hành (Companion Bot)</span>
                     <input id="sBotEnabled" type="checkbox" checked>
@@ -640,6 +648,18 @@
         <div class="dhead">
             <h2 data-i18n="profileH">🧑 Your Profile — Traveler in History</h2>
             <button class="ib close-btn modal-close" data-close data-close-modal type="button" aria-label="Close">✕</button>
+        </div>
+        <div class="profile-avatar-section" id="profileAvatarSection">
+            <div class="profile-avatar-preview" id="profileAvatarPreview">
+                <img id="profileAvatarImg" alt="Profile Avatar" hidden>
+                <span class="profile-avatar-fallback" id="profileAvatarFallback" aria-hidden="true">👤</span>
+            </div>
+            <div class="profile-avatar-actions">
+                <input type="file" id="profileAvatarInput" accept="image/png,image/jpeg,image/webp" hidden>
+                <button class="btn sm" id="btnUploadAvatar" type="button">📷 Tải ảnh lên</button>
+                <button class="btn ghost sm" id="btnClearAvatar" type="button" hidden>✕ Xóa ảnh</button>
+                <span class="muted profile-avatar-hint">PNG / JPEG / WebP · tối đa 5MB (tự cắt vuông 200×200)</span>
+            </div>
         </div>
         <div class="profile-uid-box">
             <label for="uCustomId">🔑 Account / Custom User ID</label>
@@ -770,27 +790,39 @@
                     <div class="admin-rate-rows" id="adminRateRows">
                         <div class="admin-rate-row" data-tier="common">
                             <span class="admin-tier-label"><i class="admin-dot dot-common"></i>Common</span>
-                            <input type="range" min="0" max="100" step="1" class="admin-rate-slider" data-tier-slider="common" aria-label="Common weight slider">
-                            <input type="number" min="0" max="1000" step="1" class="admin-rate-num" data-tier-num="common" aria-label="Common weight">
-                            <span class="admin-rate-pct" data-tier-pct="common">0%</span>
+                            <input type="range" min="0" max="100" step="0.5" class="admin-rate-slider" data-tier-slider="common" aria-label="Common weight slider">
+                            <input type="number" min="0" max="1000" step="0.5" class="admin-rate-num" data-tier-num="common" aria-label="Common weight">
+                            <span class="admin-rate-pct" data-tier-pct="common">48.0%</span>
                         </div>
-                        <div class="admin-rate-row" data-tier="mid">
-                            <span class="admin-tier-label"><i class="admin-dot dot-mid"></i>Mid</span>
-                            <input type="range" min="0" max="100" step="1" class="admin-rate-slider" data-tier-slider="mid" aria-label="Mid weight slider">
-                            <input type="number" min="0" max="1000" step="1" class="admin-rate-num" data-tier-num="mid" aria-label="Mid weight">
-                            <span class="admin-rate-pct" data-tier-pct="mid">0%</span>
+                        <div class="admin-rate-row" data-tier="uncommon">
+                            <span class="admin-tier-label"><i class="admin-dot dot-uncommon"></i>Uncommon</span>
+                            <input type="range" min="0" max="100" step="0.5" class="admin-rate-slider" data-tier-slider="uncommon" aria-label="Uncommon weight slider">
+                            <input type="number" min="0" max="1000" step="0.5" class="admin-rate-num" data-tier-num="uncommon" aria-label="Uncommon weight">
+                            <span class="admin-rate-pct" data-tier-pct="uncommon">24.0%</span>
                         </div>
                         <div class="admin-rate-row" data-tier="rare">
                             <span class="admin-tier-label"><i class="admin-dot dot-rare"></i>Rare</span>
-                            <input type="range" min="0" max="100" step="1" class="admin-rate-slider" data-tier-slider="rare" aria-label="Rare weight slider">
-                            <input type="number" min="0" max="1000" step="1" class="admin-rate-num" data-tier-num="rare" aria-label="Rare weight">
-                            <span class="admin-rate-pct" data-tier-pct="rare">0%</span>
+                            <input type="range" min="0" max="100" step="0.5" class="admin-rate-slider" data-tier-slider="rare" aria-label="Rare weight slider">
+                            <input type="number" min="0" max="1000" step="0.5" class="admin-rate-num" data-tier-num="rare" aria-label="Rare weight">
+                            <span class="admin-rate-pct" data-tier-pct="rare">14.5%</span>
+                        </div>
+                        <div class="admin-rate-row" data-tier="epic">
+                            <span class="admin-tier-label"><i class="admin-dot dot-epic"></i>Epic</span>
+                            <input type="range" min="0" max="100" step="0.5" class="admin-rate-slider" data-tier-slider="epic" aria-label="Epic weight slider">
+                            <input type="number" min="0" max="1000" step="0.5" class="admin-rate-num" data-tier-num="epic" aria-label="Epic weight">
+                            <span class="admin-rate-pct" data-tier-pct="epic">9.5%</span>
+                        </div>
+                        <div class="admin-rate-row" data-tier="legendary">
+                            <span class="admin-tier-label"><i class="admin-dot dot-legendary"></i>Legendary</span>
+                            <input type="range" min="0" max="100" step="0.5" class="admin-rate-slider" data-tier-slider="legendary" aria-label="Legendary weight slider">
+                            <input type="number" min="0" max="1000" step="0.5" class="admin-rate-num" data-tier-num="legendary" aria-label="Legendary weight">
+                            <span class="admin-rate-pct" data-tier-pct="legendary">2.5%</span>
                         </div>
                         <div class="admin-rate-row" data-tier="myth">
                             <span class="admin-tier-label"><i class="admin-dot dot-myth"></i>Mythic</span>
-                            <input type="range" min="0" max="100" step="1" class="admin-rate-slider" data-tier-slider="myth" aria-label="Mythic weight slider">
-                            <input type="number" min="0" max="1000" step="1" class="admin-rate-num" data-tier-num="myth" aria-label="Mythic weight">
-                            <span class="admin-rate-pct" data-tier-pct="myth">0%</span>
+                            <input type="range" min="0" max="100" step="0.5" class="admin-rate-slider" data-tier-slider="myth" aria-label="Mythic weight slider">
+                            <input type="number" min="0" max="1000" step="0.5" class="admin-rate-num" data-tier-num="myth" aria-label="Mythic weight">
+                            <span class="admin-rate-pct" data-tier-pct="myth">1.5%</span>
                         </div>
                     </div>
                 </div>
@@ -826,6 +858,48 @@
                             <button type="button" class="admin-action-btn accent-cyan" id="btnAdminGemsAdd10k">+10,000</button>
                             <button type="button" class="admin-action-btn accent-pink" id="btnAdminGemsMax">999,999,999</button>
                             <button type="button" class="admin-action-btn" id="btnAdminGemsReset">Reset Gems (1,600)</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="admin-card-section admin-sandbox-box" id="adminSandboxBox">
+                    <div class="admin-card-head">
+                        <div>
+                            <h3 class="admin-section-title">🧪 Admin Sandbox &amp; Test Controls</h3>
+                            <p class="admin-section-sub">Strictly gated behind Admin Mode — instant level jumps, free shop &amp; resource grants.</p>
+                        </div>
+                        <span class="admin-value-badge" id="adminSandboxLevelBadge">Lv.1</span>
+                    </div>
+
+                    <div class="admin-sandbox-row">
+                        <label class="admin-sandbox-label" for="adminLevelSlider">⬆️ Level Slider (Lv.1 → Lv.10)</label>
+                        <div class="admin-pity-controls">
+                            <input type="range" id="adminLevelSlider" min="1" max="10" step="1" value="1" aria-label="Admin level slider">
+                            <span class="admin-value-badge" id="adminLevelSliderOut">Lv.1</span>
+                            <button type="button" class="admin-action-btn accent-cyan" id="btnAdminApplyLevel">Apply Level</button>
+                        </div>
+                    </div>
+
+                    <div class="admin-sandbox-row admin-sandbox-toggle-row">
+                        <div>
+                            <strong style="font-size:0.86rem">🛍️ Infinite / Free Purchases (adminFreeShop)</strong>
+                            <div class="admin-section-sub">When ON, Shop &amp; Upgrade purchases cost 0 💎.</div>
+                        </div>
+                        <label class="admin-switch" aria-label="Toggle Infinite / Free Purchases">
+                            <input type="checkbox" id="adminFreeShopToggle">
+                            <span class="admin-switch-track"></span>
+                        </label>
+                    </div>
+
+                    <div class="admin-sandbox-row">
+                        <div class="admin-sandbox-label">🎁 Instant Resource Grants</div>
+                        <div class="admin-btn-row admin-sandbox-grants">
+                            <button type="button" class="admin-action-btn accent-cyan" id="btnGrantGems100k">💎 +100,000</button>
+                            <button type="button" class="admin-action-btn accent-pink" id="btnGrantGemsMax">💎 999,999,999</button>
+                            <button type="button" class="admin-action-btn accent-gold" id="btnGrantUpgradeTickets">⬆️ +50 upgradeTickets</button>
+                            <button type="button" class="admin-action-btn" id="btnGrantAutoTickets">⏱️ +20 autoTickets</button>
+                            <button type="button" class="admin-action-btn" id="btnGrantTicketsX10">🎟️ +20 tickets_x10</button>
+                            <button type="button" class="admin-action-btn accent-cyan" id="btnGrantFateDust">✨ +50,000 fateDust</button>
+                            <button type="button" class="admin-action-btn accent-gold" id="btnGrantSkillPoints">🌳 +20 Skill Points</button>
                         </div>
                     </div>
                 </div>
@@ -918,12 +992,16 @@
         <div class="bgm-header" id="bgmDragHandle" title="Kéo để di chuyển">
             <span class="bgm-title">♫ WAY BGM</span>
             <div class="bgm-header-actions">
+                <button id="bgmVizToggleBtn" class="bgm-icon-btn" type="button" title="📶 Hiệu ứng nhịp nhạc lên xuống" aria-pressed="false">📶</button>
                 <button id="bgmMinBtn" class="bgm-icon-btn" type="button" title="Thu gọn / Mở rộng">−</button>
             </div>
         </div>
         <div class="bgm-body" id="bgmBody">
             <div class="bgm-track-row">
                 <span class="bgm-track-label" id="bgmTrackLabel">Lo-Fi Ambient (Mặc định)</span>
+                <div class="bgm-viz-bars" id="bgmVizBars" hidden aria-hidden="true">
+                    <span></span><span></span><span></span><span></span><span></span>
+                </div>
                 <span class="bgm-track-index" id="bgmTrackIndex">1/1</span>
                 <span class="bgm-duck-badge" id="bgmDuckBadge" hidden>Mythic</span>
             </div>
@@ -966,6 +1044,44 @@
         </div>
         <div id="upgradeBlockBody" class="upgrade-block-body"></div>
     </dialog>
+
+    <!-- Giftcode Cinematic Video Overlay (TRUONGCON) -->
+    <div id="giftcodeVideoOverlay" class="gc-video-overlay" hidden role="dialog" aria-modal="true" aria-label="TRUONGCON Cinematic Video">
+        <div class="gc-video-backdrop" id="gcVideoBackdrop"></div>
+        <div class="gc-video-card">
+            <div class="gc-video-head">
+                <span class="gc-video-title">🎬 TRUONGCON — Cinematic Reward</span>
+                <div class="gc-video-head-actions">
+                    <button id="gcVideoSkipBtn" class="btn ghost sm" type="button">⏭ Skip</button>
+                    <button id="gcVideoCloseBtn" class="ib close-btn modal-close" type="button" aria-label="Close Video">✕</button>
+                </div>
+            </div>
+            <div class="gc-video-stage">
+                <video id="gcVideoPlayer" playsinline preload="metadata" poster="js/data/assets/giftcodes/truongcon/poster.webp"></video>
+                <div id="gcVideoFallback" class="gc-video-fallback" hidden>
+                    <div class="gc-video-fallback-icon">🎞️</div>
+                    <p id="gcVideoFallbackMsg">Không tìm thấy video cinematic (<code>js/data/assets/giftcodes/truongcon/cinematic.mp4</code>). Phần thưởng Giftcode đã được cộng đầy đủ!</p>
+                    <button id="gcVideoFallbackCloseBtn" class="btn sm" type="button">Đóng</button>
+                </div>
+                <button id="gcVideoManualPlayBtn" class="btn gc-manual-play-btn" type="button" hidden>▶ Phát Video</button>
+            </div>
+            <div class="gc-video-controls">
+                <button id="gcVideoPlayPauseBtn" class="bgm-ctrl-btn sm" type="button" title="Play / Pause">▶</button>
+                <input id="gcVideoProgress" class="gc-video-progress" type="range" min="0" max="100" step="0.1" value="0" aria-label="Video Progress">
+                <span id="gcVideoTime" class="gc-video-time">0:00 / 0:00</span>
+                <button id="gcVideoMuteBtn" class="bgm-ctrl-btn sm" type="button" title="Mute / Unmute">🔊</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Fixed Bottom-of-Screen Full-Width Music Visualizer Bar (Default OFF) -->
+    <div id="bottomAudioVisualizer" class="bottom-audio-viz" hidden aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+    </div>
 
     <!-- Toast Notification -->
     <div class="toast" id="toast" role="status" aria-live="polite"></div>

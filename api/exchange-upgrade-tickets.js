@@ -1,9 +1,11 @@
 /**
  * @file exchange-upgrade-tickets.js
- * @description Atomic Card-to-Upgrade-Ticket exchange endpoint.
+ * @description Atomic Card-to-Upgrade-Ticket exchange endpoint (Option B).
  *   Recipes:
- *     - 'rare_10_to_1': 10 RARE   -> +1 Upgrade Ticket
- *     - 'myth_1_to_10':  1 MYTHIC -> +10 Upgrade Tickets
+ *     - 'rare_10_to_1':     10 RARE      -> +1 Upgrade Ticket
+ *     - 'epic_5_to_1':       5 EPIC      -> +1 Upgrade Ticket
+ *     - 'legendary_1_to_2':  1 LEGENDARY -> +2 Upgrade Tickets
+ *     - 'myth_1_to_10':      1 MYTHIC    -> +10 Upgrade Tickets
  * Executes strictly inside a single Postgres transaction via
  * `exchangeCardsForUpgradeTickets` in `api/_db.js` with idempotency locking.
  */

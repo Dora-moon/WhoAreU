@@ -1,7 +1,68 @@
 # PROJECT_STATE.md — WhoAreU (Live Wikipedia Gacha)
 
 Persistent AI handoff file. Update at the end of **every** task: list modified file paths and current status.
-Last updated: 2027-01-01 (Master Upgrade v2.1 — "KHỐI NÂNG CẤP" Lv.1–10)
+See **[CODE_MAP.md](CODE_MAP.md)** for a concise architecture & quick-lookup guide.
+Last updated: 2027-01-02 (10X Portrait Cards, Rebalanced 2.5% Legendary + 2-Tier Pity, Free Era Typing, Bottom Audio Visualizer, CODE_MAP.md)
+
+---
+
+## v2.3 Polish: 10X Portrait Cards, 2-Tier Pity, Era Typing, Bottom Visualizer & CODE_MAP (2027-01-02)
+
+- **Task 1 — 10X Pull Result Portrait Cards (`js/views/CardView.js`, `css/components.css`):** Upgraded `#multiPullGrid` to responsive 5×2 desktop (`3` / `2` cols mobile) vertical portrait cards (`aspect-ratio: 3/4`, `object-fit: cover; object-position: top center;`) displaying portrait/initials, full name, rarity badge, and match `%`, with internal scrolling so **"Xem Thẻ Cao Nhất"** is never clipped.
+- **Task 2 — Rebalanced Drop Rates & 2-Tier Pity (`js/models/GachaModel.js`, `js/controllers/GachaController.js`, `js/views/RouletteView.js`, `index.html`):**
+  - Rates (sum = `100%`): `common: 48%`, `uncommon: 24%`, `rare: 14.5%`, `epic: 9.5%`, `legendary: 2.5%`, `myth: 1.5%`.
+  - 2-Tier Pity: `PITY_MAX = 10` guarantees `RARE+` (resets on `rare`/`epic`/`legendary`/`myth`); `LEG_PITY_MAX = 25` guarantees `LEGENDARY+` (persisted in `wg_leg_pity`, resets on `legendary`/`myth`). Displayed as `RARE+: X/10 · LEG+: Y/25`.
+- **Task 3 — Era Direct Typing Fix (`js/views/ProfileView.js`):** Stopped `#fEraFrom` / `#fEraTo` from clamping or snapping on `input`; commit, clamp, auto-swap (`from > to`), and sync dual-range sliders strictly on `blur`, `change`, or `Enter`.
+- **Task 4 — Bottom-of-Screen Full-Width Visualizer (`index.html`, `js/models/UserProfileModel.js`, `js/views/SettingsView.js`, `js/views/BgmPlayerView.js`, `css/components.css`):** Kept compact `#bgmVizBars` untouched and added fixed `#bottomAudioVisualizer` (`bottom: 0; pointer-events: none; z-index: 40;`) controlled by `bottomVisualizerEnabled: false` (default OFF) via `#sBottomVisualizer` ("🌊 Dải sóng nhạc đáy màn hình").
+- **Task 5 — Architecture Map (`CODE_MAP.md`):** Created concise root-level code map listing modules, responsibilities, DOM IDs, and quick edit lookup table.
+- **Verification:** `node --check` passed on all modified `.js` files, `import('./js/app.js')` loads with zero errors, and `node verify_all_tasks.mjs` passed **13/13** tests.
+
+---
+
+## Tasks 0–5: Full Gacha Pipeline Fix, 6 Tiers, Avatar, Sandbox, Visualizer & TRUONGCON (2027-01-02)
+
+### Root Cause Found (Task 0 — Full Gacha Pipeline Audit)
+1. **`GachaModel.buildWheel()` / `buildMultiPulls()` discarded the rolled rarity:** When a high-tier bucket (`myth`, `rare`, etc.) was empty (common because `ScoringEngine` only ever assigned `myth` to `isSecretRecipe` cards), `buildWheel()` replaced the empty bucket with `pool` and returned a candidate whose `.tier` was still `'common'` or `'mid'`. `GachaController` then recorded, rendered, and persisted that downgraded `winner.tier` instead of the rolled tier.
+2. **`GachaModel.pickTier()` skipped empty buckets:** `TIERS.filter(k => byTier[k].length)` silently dropped high tiers before rolling, breaking Admin `100% RARE` / `100% MYTHIC` overrides when natural buckets were empty.
+3. **Stale 4-tier `wg_admin_rates_v1` overrides & missing admin gating:** `getAdminRateOverrides()` did not gate against non-admin users or clear stale 4-tier overrides missing the new tiers (`uncommon`, `epic`, `legendary`).
+4. **Inconsistent rarity lists across modules:** `ScoringEngine`, `InventoryModel`, `UserProfileModel`, `CardView`, `RouletteView`, `PhaseBView`, and `api/_db.js` each hardcoded 4-tier checks, collapsing unknown tiers to `'common'`.
+
+### Changes Applied
+- **Task 0 & Task 1 (Gacha Pipeline + 6 Tiers + Option B Forge + Animated Cards):**
+  - `js/models/GachaModel.js`: Single canonical 6-tier ladder (`common` 46%, `uncommon` 24%, `rare` 14%, `epic` 10%, `legendary` 4.5%, `myth` 1.5%), exported `normalizeTier()`, `isRareOrHigher()`, `getTierDisplayLabel()`, `TIER_RANK`, `RARE_PLUS_TIERS`. Legacy aliases mapped cleanly (`mid` → `uncommon`, `covert` → `rare`, `mythic`/`myth` → `myth`). Fixed `pickTier()` to never skip empty buckets; added `_promoteCardToTier()` so `buildWheel()` and `buildMultiPulls()` always preserve the rolled rarity on fallback candidates; gated `getAdminRateOverrides()` behind `isAdminUnlocked()` and auto-cleared stale 4-tier overrides; fixed sequential pity in X10 pulls so pity only resets on Rare+.
+  - `js/models/ScoringEngine.js`: Updated score-to-tier mapping to 6 canonical tiers.
+  - `js/controllers/GachaController.js`: Normalized & preserved rolled rarity across `buildWheel`, `buildMultiPulls`, confetti/audio, rendering, and Inventory persistence; added `[GachaRoll]` diagnostic log with `{ mode, effectiveWeights, normalizedRates, rolledTier, pityCounterBefore, pityCounterAfter, poolCounts, fallbackUsed, selectedName, selectedTier, finalRenderedTier }`.
+  - `js/models/InventoryModel.js`: Normalized & preserved canonical rarity on save (`saveCardToRemote`) and reload (`syncFromRemoteCards`); updated `getStats()` to all 6 tiers (+ `mid` alias).
+  - `api/_db.js`, `api/exchange-upgrade-tickets.js`, `js/views/PhaseBView.js`: Updated atomic single-transaction Forge card-to-ticket exchange to Option B (`10 RARE → +1`, `5 EPIC → +1`, `1 LEGENDARY → +2`, `1 MYTHIC → +10`).
+  - `css/themes.css`, `css/components.css`, `js/views/CardView.js`, `js/views/RouletteView.js`: Added 6-tier colors and GPU-friendly animations (`transform`, `opacity`, `background-position`) for `EPIC`, `LEGENDARY`, and `MYTHIC` cards respecting `prefers-reduced-motion: reduce`.
+- **Task 2 (Profile Avatar Upload + Neon DB Sync):**
+  - `api/_db.js`, `api/sync-state.js`: Verified/reused `avatar_url TEXT` migration and `GET`/`POST /api/sync-state` `avatarUrl` handling (max 180 KB, rejects oversized payloads with HTTP 413).
+  - `js/models/UserProfileModel.js`: Added `avatarUrl` state persisted in `localStorage` (`wg_avatar_url`) and Neon DB, with `getAvatarUrl()`, `setAvatarUrl(url)`, `clearAvatarUrl()`.
+  - `index.html`, `js/views/ProfileView.js`, `css/components.css`: Added circular 76×76 preview, hidden `#profileAvatarInput`, "📷 Tải ảnh lên", "✕ Xóa ảnh", and client-side center-square crop/resize to 200×200 (`image/webp` q=0.82 / `image/jpeg` fallback, rejecting raw files >5MB).
+  - `js/controllers/AppController.js`: Added `updateTopbarAvatar()` rendering `<img src="${avatarUrl}" alt="Profile Avatar">` inside `#btnProfile` whenever set.
+- **Task 3 (Admin Sandbox inside `#adminPoolDlg`):**
+  - `index.html`, `js/controllers/AppController.js`, `css/components.css`: Added dedicated "🧪 Admin Sandbox & Test Controls" box strictly gated behind Admin Mode with Level slider (`Lv.1 → Lv.10`) + Apply button, `adminFreeShop` toggle (0 💎 purchases when ON), and instant grant buttons (`💎 +100,000`, `💎 999,999,999`, `⬆️ +50 upgradeTickets`, `⏱️ +20 autoTickets`, `🎟️ +20 tickets_x10`, `✨ +50,000 fateDust`, `🌳 +20 Skill Points`). Also expanded Admin Drop Rates tab to all 6 tiers.
+- **Task 4 (Toggleable Music Visualizer Bars, Default OFF):**
+  - `js/models/UserProfileModel.js`, `index.html`, `js/views/SettingsView.js`, `js/views/BgmPlayerView.js`, `css/components.css`: Added `musicVisualizerEnabled: false` (persisted in `localStorage` & `settings_json`), toggle `#sMusicVisualizer` ("📶 Hiệu ứng nhịp nhạc lên xuống"), icon toggle `#bgmVizToggleBtn`, and GPU-friendly `#bgmVizBars` shown/animated only when `musicVisualizerEnabled === true && isPlaying === true`.
+- **Task 5 (Giftcode `TRUONGCON` Cinematic Video Overlay):**
+  - `js/data/assets/giftcodes/truongcon/README.md` (NEW): Asset drop instructions for `cinematic.mp4` and optional `poster.webp`.
+  - `js/data/GiftCodes.js`: Added `TRUONGCON` entry reusing existing giftcode system.
+  - `index.html`, `js/controllers/AppController.js`, `js/views/BgmPlayerView.js`, `css/components.css`: Added `#giftcodeVideoOverlay` with Play/Pause, Mute/Unmute, progress bar, Skip, Close, Escape key support, BGM pause/restore, autoplay with manual Play fallback, and friendly missing-video fallback.
+
+### Verification Results
+- `node --check` passed on all 16 modified `.js` files.
+- `node verify_all_tasks.mjs`: **ALL 13 END-TO-END REGRESSION TESTS PASSED**, including:
+  - 6-tier canonical normalizer & legacy aliases (`mid`→`uncommon`, `covert`→`rare`, `mythic`→`myth`).
+  - Non-admin rates clean (`46/24/14/10/4.5/1.5`) & isolated from admin overrides.
+  - Stale 4-tier `wg_admin_rates_v1` cleared safely.
+  - Admin `100% RARE` & `100% MYTHIC` (1X & X10) with empty natural buckets.
+  - Deterministic 1,200 normal rolls dropped all 6 tiers (`common: 559, uncommon: 274, rare: 187, epic: 103, legendary: 55, myth: 22`).
+  - Pity 10/10 integrity & Secret Recipe isolation.
+  - Inventory save/reload preserves exact canonical rarities.
+  - Option B atomic Forge exchange (`1+1+2+10 = 14 tickets`).
+  - Avatar URL `GET`/`POST /api/sync-state` & HTTP 413 rejection for >180 KB.
+  - Music Visualizer strictly defaults to `false` (OFF).
+  - Giftcode `TRUONGCON` (case-insensitive, anti-duplicate) & `WAY2026` verified.
 
 ---
 

@@ -4,7 +4,7 @@
  * CS:GO roulette roll timing, pity updates, and outcome dispatching.
  */
 
-import { WIN_INDEX } from '../models/GachaModel.js';
+import { WIN_INDEX, PITY_MAX, LEG_PITY_MAX, normalizeTier, getTierDisplayLabel } from '../models/GachaModel.js';
 
 export class GachaController {
   _snapshotRecipeFilters(inp) {
@@ -79,6 +79,11 @@ export class GachaController {
         }
       };
 
+      const canonicalTier = normalizeTier(card.tier || card.rarity);
+      const canonicalRarity = getTierDisplayLabel(canonicalTier);
+      card.tier = canonicalTier;
+      card.rarity = canonicalRarity;
+
       this.inventoryModel.addItem({
         id: 'mp_' + (card.pageid != null ? card.pageid : key),
         card_id: 'mp_' + (card.pageid != null ? card.pageid : key),
@@ -96,7 +101,8 @@ export class GachaController {
           img: card.img || null,
           url: card.url || null,
           urlVi: card.urlVi || null,
-          tier: card.tier || 'common',
+          tier: canonicalTier,
+          rarity: canonicalRarity,
           score: card.score != null ? card.score : 50,
           source: card.source || 'wiki',
           universe: card.universe || (inp && inp.universe) || 'historical',
@@ -105,6 +111,8 @@ export class GachaController {
           targetRole: card.targetRole || null,
           ethnicity: card.ethnicity || null,
           religion: card.religion || null,
+          isSecretRecipe: Boolean(card.isSecretRecipe),
+          isLimitCard: Boolean(card.isLimitCard),
           recipe_note: card.recipe_note || '',
           recipe_filters: cardFilters
         },
@@ -265,12 +273,15 @@ export class GachaController {
 
   renderInitialPity() {
     const t = k => this.userProfileModel.t(k);
+    const legPity = typeof this.gachaModel.getLegPity === 'function' ? this.gachaModel.getLegPity() : 0;
     this.rouletteView.renderPity(
       this.gachaModel.getPity(),
-      10,
+      PITY_MAX,
       this.gachaModel.isPityGuaranteed(),
       t('pityL'),
-      t('pityGuar')
+      t('pityGuar'),
+      legPity,
+      LEG_PITY_MAX
     );
   }
 
@@ -396,13 +407,17 @@ export class GachaController {
       );
 
       // Build the 80-card wheel strip
-      const forceRare = this.gachaModel.isPityGuaranteed();
-      let { list, winner } = pool.length > 0
+      const pityBefore = this.gachaModel.getPity();
+      const legPityBefore = typeof this.gachaModel.getLegPity === 'function' ? this.gachaModel.getLegPity() : 0;
+      const forceRare = !(this.gachaModel.isAdminUnlocked() && this.gachaModel.getAdminRateOverrides()) && this.gachaModel.isPityGuaranteed();
+      let { list, winner, debug: wheelDebug } = pool.length > 0
         ? this.gachaModel.buildWheel(pool, forceRare)
-        : { list: [secretWinner], winner: secretWinner };
+        : { list: [secretWinner], winner: secretWinner, debug: null };
 
       if (secretWinner) {
         winner = secretWinner;
+        winner.tier = 'myth';
+        winner.rarity = 'MYTHIC';
         if (list.length > WIN_INDEX) list[WIN_INDEX] = secretWinner;
       }
 
@@ -420,8 +435,32 @@ export class GachaController {
         this.cardView.playCustomAudio(winner.customAudio, this.userProfileModel.lang === 'vi');
       }
 
+      // Normalize canonical tier before recording pity, stats, rendering, and saving
+      winner.tier = normalizeTier(winner.tier || winner.rarity);
+      winner.rarity = getTierDisplayLabel(winner.tier);
+
       // Update pity system & personal pull stats
       this.gachaModel.recordWinnerTier(winner.tier);
+      const pityAfter = this.gachaModel.getPity();
+      const legPityAfter = typeof this.gachaModel.getLegPity === 'function' ? this.gachaModel.getLegPity() : 0;
+
+      // Diagnostic log [GachaRoll] for end-to-end rarity tracing
+      console.log('[GachaRoll]', {
+        mode: isAuto ? 'auto_1x' : '1x',
+        effectiveWeights: wheelDebug ? wheelDebug.effectiveWeights : this.gachaModel.getEffectiveWeights(),
+        normalizedRates: wheelDebug ? wheelDebug.normalizedRates : this.gachaModel.getNormalizedRates(),
+        rolledTier: secretWinner ? 'myth' : (wheelDebug ? wheelDebug.rolledTier : winner.tier),
+        pityCounterBefore: pityBefore,
+        pityCounterAfter: pityAfter,
+        legPityCounterBefore: legPityBefore,
+        legPityCounterAfter: legPityAfter,
+        poolCounts: wheelDebug ? wheelDebug.poolCounts : {},
+        fallbackUsed: Boolean(wheelDebug && wheelDebug.fallbackUsed),
+        selectedName: winner.name,
+        selectedTier: winner.tier,
+        finalRenderedTier: winner.tier
+      });
+
       if (this.userProfileModel && typeof this.userProfileModel.recordPullStats === 'function') {
         this.userProfileModel.recordPullStats(winner);
       }
@@ -458,10 +497,15 @@ export class GachaController {
         if (winner.tier !== 'common') {
           const colors = winner.tier === 'myth'
             ? ['#ff007f', '#ffd700', '#00f3ff', '#ffffff']
-            : winner.tier === 'rare'
-              ? ['#ffd700', '#eb4b4b', '#fff', '#ff9d00']
-              : ['#d32ce6', '#8847ff', '#ff007f', '#fff'];
-          this.cardView.confetti(winner.tier === 'myth' ? 320 : winner.tier === 'rare' ? 260 : 130, colors);
+            : winner.tier === 'legendary'
+              ? ['#ffd700', '#f59e0b', '#fef08a', '#ffffff']
+              : winner.tier === 'epic'
+                ? ['#a855f7', '#d8b4fe', '#c084fc', '#ffffff']
+                : winner.tier === 'rare'
+                  ? ['#38bdf8', '#0ea5e9', '#bae6fd', '#ffffff']
+                  : ['#34d399', '#10b981', '#a7f3d0', '#ffffff'];
+          const countParticles = winner.tier === 'myth' ? 320 : winner.tier === 'legendary' ? 280 : winner.tier === 'epic' ? 200 : winner.tier === 'rare' ? 140 : 90;
+          this.cardView.confetti(countParticles, colors);
         }
         this.rouletteView.triggerScreenEffects(winner.tier);
       }
@@ -589,7 +633,13 @@ export class GachaController {
         this.cardView.toast(t('notEnoughCharacters10x', { n: multiRes.available, min: count }));
         return { blocked: true, reason: 'insufficient_pool', available: multiRes.available, required: count };
       }
-      const { pulls, bestCard } = multiRes;
+      const { pulls, bestCard, debug: multiDebug } = multiRes;
+
+      if (multiDebug && Array.isArray(multiDebug.rolls)) {
+        multiDebug.rolls.forEach(r => {
+          console.log('[GachaRoll]', { ...r, finalRenderedTier: r.selectedTier });
+        });
+      }
 
       // Consume 1 ticket & increment totalSpins (+10) ONLY AFTER pool validation & draw succeed
       this.userProfileModel.consumeTicketX10();

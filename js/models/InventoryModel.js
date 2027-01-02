@@ -3,6 +3,8 @@
  * @description Collectibles, Cursed Items & LocalStorage persistence for the Museum of Curiosities.
  */
 
+import { normalizeTier, getTierDisplayLabel } from './GachaModel.js';
+
 export class InventoryModel {
   constructor() {
     this.storageKey = 'wg_inv';
@@ -198,7 +200,7 @@ export class InventoryModel {
         cardId: entry.card_id || entry.id,
         targetName: card.name || (entry.st && entry.st.en && entry.st.en.headline) || 'Unknown Figure',
         targetRole: (profile && (profile.uRoleCustom || profile.uRole)) || 'Traveler',
-        rarity: card.tier || 'common',
+        rarity: normalizeTier(card.tier || card.rarity),
         era: card.birth != null ? `${card.birth} - ${card.death || 'present'}` : (profile && profile.era ? String(profile.era) : ''),
         ethnicity: (profile && (profile.ethnicityCustom || profile.ethnicity)) || card.countryId || 'any',
         religion: (profile && profile.religion) || 'any',
@@ -206,7 +208,11 @@ export class InventoryModel {
         recipe_note: entry.recipe_note || card.recipe_note || '',
         recipe_filters: entry.recipe_filters || card.recipe_filters || {},
         storyJson: {
-          card: entry.card,
+          card: {
+            ...entry.card,
+            tier: normalizeTier(card.tier || card.rarity),
+            rarity: getTierDisplayLabel(card.tier || card.rarity)
+          },
           st: entry.st,
           absurd: entry.absurd
         }
@@ -290,10 +296,14 @@ export class InventoryModel {
           desc: '',
           summary: '',
           img: row.img_url || storyJson.img || '',
-          tier: row.rarity || 'common',
+          tier: normalizeTier(row.rarity),
+          rarity: getTierDisplayLabel(row.rarity),
           score: 80,
           source: 'wiki'
         };
+        const canonicalTier = normalizeTier(reconstructedCard.tier || reconstructedCard.rarity || row.rarity);
+        reconstructedCard.tier = canonicalTier;
+        reconstructedCard.rarity = getTierDisplayLabel(canonicalTier);
         reconstructedCard.recipe_note = remoteNote;
         reconstructedCard.recipe_filters = Object.keys(remoteFilters).length
           ? remoteFilters
@@ -342,15 +352,16 @@ export class InventoryModel {
   }
 
   getStats() {
-    const counts = { rare: 0, mid: 0, common: 0 };
+    const counts = { myth: 0, legendary: 0, epic: 0, rare: 0, uncommon: 0, common: 0 };
     this.items.forEach(e => {
-      const tier = e.card && e.card.tier ? e.card.tier : 'common';
+      const tier = normalizeTier((e.card && (e.card.tier || e.card.rarity)) || e.rarity);
       if (counts[tier] != null) counts[tier]++;
       else counts.common++;
     });
     return {
       total: this.items.length,
-      ...counts
+      ...counts,
+      mid: counts.uncommon // backward-compat alias
     };
   }
 

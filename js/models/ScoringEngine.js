@@ -443,8 +443,11 @@ export function evaluateCandidateMatch(candidate, userInputs = {}, options = {})
 
   let tier;
   if (candidate.isSecretRecipe || candidate.isLimitCard) tier = 'myth';
-  else if (finalRankScore >= 86) tier = 'rare';
-  else if (finalRankScore >= 64) tier = 'mid';
+  else if (finalRankScore >= 96) tier = 'myth';
+  else if (finalRankScore >= 90) tier = 'legendary';
+  else if (finalRankScore >= 82) tier = 'epic';
+  else if (finalRankScore >= 72) tier = 'rare';
+  else if (finalRankScore >= 56) tier = 'uncommon';
   else tier = 'common';
 
   return {

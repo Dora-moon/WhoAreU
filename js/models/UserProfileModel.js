@@ -28,6 +28,18 @@ import {
 } from './PhaseBConstants.js';
 import { BADGES, BADGE_MAP } from '../data/Badges.js';
 import { normalizeUpgradeState, DEFAULT_UPGRADE_STATE } from './GachaUpgradeModel.js';
+
+// Zero-dependency local canonical tier normalizer (avoids circular import with GachaModel -> ScoringEngine -> UserProfileModel)
+function normalizeTier(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return 'common';
+  if (s === 'myth' || s === 'mythic' || s === 'limit') return 'myth';
+  if (s === 'legendary' || s === 'legend') return 'legendary';
+  if (s === 'epic') return 'epic';
+  if (s === 'rare' || s === 'covert') return 'rare';
+  if (s === 'uncommon' || s === 'mid' || s === 'classified' || s === 'restricted') return 'uncommon';
+  return 'common';
+}
 import {
   findGiftCode,
   isGiftCodeExpired,
@@ -569,9 +581,13 @@ export const I18N = {
     st_found: '{n} historical candidates loaded.',
     st_offline: 'Wikipedia unreachable — using the offline archive.',
     st_spin: 'Rolling the timeline…',
-    r_rare: '★ Special Rare / Covert',
-    r_mid: 'Classified / Restricted',
-    r_common: 'Mil-Spec / Consumer',
+    r_myth: '★ MYTHIC',
+    r_legendary: '✦ LEGENDARY',
+    r_epic: '◆ EPIC',
+    r_rare: '▲ RARE',
+    r_uncommon: '● UNCOMMON',
+    r_mid: '● UNCOMMON',
+    r_common: 'COMMON',
     present: 'present',
     unknownC: 'Origin unknown',
     sim: 'Similarity',
@@ -746,9 +762,13 @@ export const I18N = {
     st_found: 'Đã tải {n} ứng viên lịch sử.',
     st_offline: 'Không kết nối được Wikipedia — dùng kho dữ liệu ngoại tuyến.',
     st_spin: 'Đang quay dòng thời gian…',
-    r_rare: '★ Đặc biệt hiếm / Covert',
-    r_mid: 'Mật / Hạn chế',
-    r_common: 'Phổ thông / Tiêu dùng',
+    r_myth: '★ MYTHIC (Thần Thoại)',
+    r_legendary: '✦ LEGENDARY (Huyền Thoại)',
+    r_epic: '◆ EPIC (Sử Thi)',
+    r_rare: '▲ RARE (Hiếm)',
+    r_uncommon: '● UNCOMMON (Không Phổ Biến)',
+    r_mid: '● UNCOMMON (Không Phổ Biến)',
+    r_common: 'COMMON (Phổ Thông)',
     present: 'nay',
     unknownC: 'Chưa rõ nguồn gốc',
     sim: 'Độ tương đồng',
@@ -916,6 +936,17 @@ export class UserProfileModel {
 
     // Secret Admin Mode state — unlocked by the trigger profile below.
     this.isAdmin = false;
+    this.adminFreeShop = false;
+
+    // Profile Avatar Data URL (persisted in localStorage & Neon DB avatar_url)
+    this.avatarUrlKey = 'wg_avatar_url';
+    this.avatarUrl = this._loadAvatarUrl();
+
+    // Music Visualizer Bars (STRICTLY default false / OFF)
+    this.musicVisualizerKey = 'wg_music_visualizer';
+    this.musicVisualizerEnabled = Boolean(this._load(this.musicVisualizerKey, false));
+    this.bottomVisualizerKey = 'wg_bottom_viz';
+    this.bottomVisualizerEnabled = Boolean(this._load(this.bottomVisualizerKey, false));
 
     // Companion Bot v2.0, Personal Gacha Stats, Gift Codes & Low-FX Mode
     this.companionBotModel = null;
@@ -1071,6 +1102,8 @@ export class UserProfileModel {
     let mythicBeatPulse = true;
     let bgmEnabled = true;
     let bgmUrl = '';
+    let musicVisualizerEnabled = false;
+    let bottomVisualizerEnabled = false;
     try {
       if (typeof localStorage !== 'undefined') {
         const mp = localStorage.getItem('wg_mythic_pulse');
@@ -1078,6 +1111,10 @@ export class UserProfileModel {
         const be = localStorage.getItem('wg_bgm_enabled');
         if (be != null) bgmEnabled = JSON.parse(be);
         bgmUrl = localStorage.getItem('wg_bgm_url') || '';
+        const mv = localStorage.getItem(this.musicVisualizerKey);
+        if (mv != null) musicVisualizerEnabled = Boolean(JSON.parse(mv));
+        const bv = localStorage.getItem(this.bottomVisualizerKey);
+        if (bv != null) bottomVisualizerEnabled = Boolean(JSON.parse(bv));
       }
     } catch (_) {}
 
@@ -1093,6 +1130,8 @@ export class UserProfileModel {
       volume: this.audioView && Number.isFinite(Number(this.audioView.vol)) ? Number(this.audioView.vol) : 0.6,
       mythicBeatPulse: Boolean(mythicBeatPulse),
       bgmEnabled: Boolean(bgmEnabled),
+      musicVisualizerEnabled: Boolean(musicVisualizerEnabled),
+      bottomVisualizerEnabled: Boolean(bottomVisualizerEnabled),
       bgmUrl,
       economy: {
         ...pb.economy,
@@ -1227,6 +1266,30 @@ export class UserProfileModel {
         }
       } catch (_) {}
       changed = true;
+    }
+
+    if (typeof settingsObj.musicVisualizerEnabled === 'boolean') {
+      this.musicVisualizerEnabled = Boolean(settingsObj.musicVisualizerEnabled);
+      this._save(this.musicVisualizerKey, this.musicVisualizerEnabled);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('way:visualizer-setting', { detail: { enabled: this.musicVisualizerEnabled } }));
+      }
+      changed = true;
+    } else if (isReset) {
+      this.musicVisualizerEnabled = false;
+      this._save(this.musicVisualizerKey, false);
+    }
+
+    if (typeof settingsObj.bottomVisualizerEnabled === 'boolean') {
+      this.bottomVisualizerEnabled = Boolean(settingsObj.bottomVisualizerEnabled);
+      this._save(this.bottomVisualizerKey, this.bottomVisualizerEnabled);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('way:bottom-viz-setting', { detail: { enabled: this.bottomVisualizerEnabled } }));
+      }
+      changed = true;
+    } else if (isReset) {
+      this.bottomVisualizerEnabled = false;
+      this._save(this.bottomVisualizerKey, false);
     }
 
     if (typeof settingsObj.bgmEnabled === 'boolean') {
@@ -1392,6 +1455,18 @@ export class UserProfileModel {
         this.fields.uName = data.user_name.trim() || this.fields.uName;
         this.save();
       }
+      const remoteAvatar = data.avatarUrl !== undefined ? data.avatarUrl : data.avatar_url;
+      const cleanAvatar = (typeof remoteAvatar === 'string' && remoteAvatar.trim()) ? remoteAvatar.trim() : null;
+      this.avatarUrl = cleanAvatar;
+      try {
+        if (typeof localStorage !== 'undefined') {
+          if (cleanAvatar) localStorage.setItem(this.avatarUrlKey, cleanAvatar);
+          else localStorage.removeItem(this.avatarUrlKey);
+        }
+      } catch (_) {}
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('way:avatar-changed', { detail: { avatarUrl: cleanAvatar } }));
+      }
       this.gems = data.gems !== undefined && data.gems !== null ? Number(data.gems) : 1600;
       this.totalSpins = data.total_spins !== undefined && data.total_spins !== null ? Number(data.total_spins) : 0;
       this.totalExports = data.total_exports !== undefined && data.total_exports !== null ? Number(data.total_exports) : 0;
@@ -1481,7 +1556,81 @@ export class UserProfileModel {
     return this.gems;
   }
 
+  _loadAvatarUrl() {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const v = localStorage.getItem(this.avatarUrlKey);
+      return v && v.trim() ? v.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  getAvatarUrl() {
+    return this.avatarUrl || null;
+  }
+
+  setAvatarUrl(url) {
+    const clean = (typeof url === 'string' && url.trim()) ? url.trim() : null;
+    this.avatarUrl = clean;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (clean) localStorage.setItem(this.avatarUrlKey, clean);
+        else localStorage.removeItem(this.avatarUrlKey);
+      }
+    } catch (_) {}
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('way:avatar-changed', { detail: { avatarUrl: clean } }));
+    }
+    this.scheduleSyncState(150);
+    return this.avatarUrl;
+  }
+
+  clearAvatarUrl() {
+    return this.setAvatarUrl(null);
+  }
+
+  isMusicVisualizerEnabled() {
+    return Boolean(this.musicVisualizerEnabled === true);
+  }
+
+  setMusicVisualizerEnabled(enabled) {
+    this.musicVisualizerEnabled = Boolean(enabled);
+    this._save(this.musicVisualizerKey, this.musicVisualizerEnabled);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('way:visualizer-setting', { detail: { enabled: this.musicVisualizerEnabled } }));
+    }
+    this.scheduleSyncState(150);
+    return this.musicVisualizerEnabled;
+  }
+
+  isBottomVisualizerEnabled() {
+    return Boolean(this.bottomVisualizerEnabled === true);
+  }
+
+  setBottomVisualizerEnabled(enabled) {
+    this.bottomVisualizerEnabled = Boolean(enabled);
+    this._save(this.bottomVisualizerKey, this.bottomVisualizerEnabled);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('way:bottom-viz-setting', { detail: { enabled: this.bottomVisualizerEnabled } }));
+    }
+    this.scheduleSyncState(150);
+    return this.bottomVisualizerEnabled;
+  }
+
+  isAdminFreeShopEnabled() {
+    return Boolean(this.isAdmin && this.adminFreeShop);
+  }
+
+  setAdminFreeShop(enabled) {
+    this.adminFreeShop = Boolean(this.isAdmin && enabled);
+    return this.adminFreeShop;
+  }
+
   deductGems(amount) {
+    if (this.isAdminFreeShopEnabled()) {
+      return true;
+    }
     const cost = Number(amount) || 0;
     if (this.gems < cost) return false;
     this.gems -= cost;
@@ -1562,6 +1711,8 @@ export class UserProfileModel {
         body: JSON.stringify({
           userId,
           user_name: this.fields.uName || '',
+          avatarUrl: this.avatarUrl || null,
+          avatar_url: this.avatarUrl || null,
           gems: this.gems,
           pity_counter: pityVal,
           pityCounter: pityVal,
@@ -1601,6 +1752,23 @@ export class UserProfileModel {
           this.fields.uName = data.user_name.trim();
           this.save();
           changed = true;
+        }
+        if (data.avatarUrl !== undefined || data.avatar_url !== undefined) {
+          const remoteAvatar = data.avatarUrl !== undefined ? data.avatarUrl : data.avatar_url;
+          const cleanAvatar = (typeof remoteAvatar === 'string' && remoteAvatar.trim()) ? remoteAvatar.trim() : null;
+          if (cleanAvatar !== this.avatarUrl) {
+            this.avatarUrl = cleanAvatar;
+            try {
+              if (typeof localStorage !== 'undefined') {
+                if (cleanAvatar) localStorage.setItem(this.avatarUrlKey, cleanAvatar);
+                else localStorage.removeItem(this.avatarUrlKey);
+              }
+            } catch (_) {}
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+              window.dispatchEvent(new CustomEvent('way:avatar-changed', { detail: { avatarUrl: cleanAvatar } }));
+            }
+            changed = true;
+          }
         }
         if (data.gems !== undefined && data.gems !== null) {
           const remoteGems = Number(data.gems);
@@ -2046,12 +2214,15 @@ export class UserProfileModel {
   _normalizeGachaStats(raw = {}) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const counts = src.counts && typeof src.counts === 'object' ? src.counts : {};
+    const uncommonVal = Math.max(0, Math.floor((Number(counts.uncommon) || 0) + (Number(counts.mid) || 0)));
     return {
       totalPulls: Math.max(0, Math.floor(Number(src.totalPulls) || 0)),
       counts: {
         common: Math.max(0, Math.floor(Number(counts.common) || 0)),
-        mid: Math.max(0, Math.floor(Number(counts.mid) || 0)),
+        uncommon: uncommonVal,
         rare: Math.max(0, Math.floor(Number(counts.rare) || 0)),
+        epic: Math.max(0, Math.floor(Number(counts.epic) || 0)),
+        legendary: Math.max(0, Math.floor(Number(counts.legendary) || 0)),
         myth: Math.max(0, Math.floor(Number(counts.myth) || 0))
       },
       currentCommonStreak: Math.max(0, Math.floor(Number(src.currentCommonStreak) || 0)),
@@ -2060,13 +2231,13 @@ export class UserProfileModel {
         ? {
             name: String(src.highestMatch.name).slice(0, 100),
             score: Math.max(0, Math.min(100, Number(src.highestMatch.score) || 0)),
-            tier: String(src.highestMatch.tier || 'common')
+            tier: normalizeTier(src.highestMatch.tier)
           }
         : null,
       history: Array.isArray(src.history)
         ? src.history.slice(0, 20).map(h => ({
             name: String(h.name || '?').slice(0, 100),
-            tier: String(h.tier || 'common'),
+            tier: normalizeTier(h.tier),
             score: Math.max(0, Math.min(100, Number(h.score) || 0)),
             ts: Number(h.ts) || Date.now()
           }))
@@ -2077,8 +2248,7 @@ export class UserProfileModel {
   recordPullStats(card) {
     if (!card || !card.name) return this.getGachaStats();
     const st = this._normalizeGachaStats(this.gachaStats);
-    const rawTier = String(card.tier || 'common').toLowerCase();
-    const tier = rawTier === 'mythic' ? 'myth' : (['common', 'mid', 'rare', 'myth'].includes(rawTier) ? rawTier : 'common');
+    const tier = normalizeTier(card.tier || card.rarity);
     const score = Math.max(0, Math.min(100, Number(card.score) || 0));
 
     st.totalPulls += 1;
@@ -2743,6 +2913,22 @@ export class UserProfileModel {
       };
     }
     if (this.hasRedeemedGiftCode(code)) {
+      if (entry && entry.repeatable) {
+        // For repeatable codes that were already redeemed,
+        // return success without granting duplicate rewards.
+        // The AppController will handle closing the dialog and
+        // opening the cinematic overlay.
+        const msgVi = `Mã "${code}" đã được sử dụng trước đó. Cinematic sẽ được phát lại kèm quà tặng đã nhận.`;
+        const msgEn = `Gift Code "${code}" was already redeemed. Cinematic will be played again with rewards shown.`;
+        return {
+          success: true,
+          code,
+          title: entry.title || code,
+          summary: formatGiftRewardsSummary(entry.rewards, isVi),
+          rewards: entry.rewards || {},
+          message: isVi ? msgVi : msgEn
+        };
+      }
       return {
         success: false,
         error: 'already_redeemed',

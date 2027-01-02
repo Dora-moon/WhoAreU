@@ -1,4 +1,4 @@
-import { getUserResources, updateUserResources, getUserCards, deleteUserCard, isServerAdminUser, normalizeUpgradeStateObj } from './_db.js';
+import { getUserResources, updateUserResources, getUserCards, deleteUserCard, isServerAdminUser, normalizeUpgradeStateObj, validateAvatarUrl } from './_db.js';
 
 function sanitizeApiUserId(raw) {
   if (raw == null) return '';
@@ -59,6 +59,8 @@ export default async function handler(req, res) {
         exists,
         userId: resources.user_id,
         user_name: resources.user_name || '',
+        avatarUrl: resources.avatar_url || null,
+        avatar_url: resources.avatar_url || null,
         is_admin: isAdmin,
         isAdmin: isAdmin,
         gems: resources.gems,
@@ -127,6 +129,15 @@ export default async function handler(req, res) {
       }
 
       const user_name = body.user_name;
+      const rawAvatar = body.avatarUrl !== undefined ? body.avatarUrl : body.avatar_url;
+      const avatarCheck = validateAvatarUrl(rawAvatar);
+      if (!avatarCheck.ok) {
+        return res.status(avatarCheck.status || 400).json({
+          success: false,
+          error: avatarCheck.error
+        });
+      }
+      const avatar_url = avatarCheck.skip ? undefined : avatarCheck.value;
       const gems = body.gems;
       const pity_counter = body.pity_counter !== undefined ? body.pity_counter : body.pityCounter;
       const total_spins = body.total_spins !== undefined ? body.total_spins : body.totalSpins;
@@ -175,6 +186,7 @@ export default async function handler(req, res) {
         pity_counter,
         total_spins,
         total_exports,
+        avatar_url,
         settings_json
       });
       const savedSettings = updated.settings_json && typeof updated.settings_json === 'object'
@@ -196,6 +208,8 @@ export default async function handler(req, res) {
         success: true,
         userId: updated.user_id,
         user_name: updated.user_name || '',
+        avatarUrl: updated.avatar_url || null,
+        avatar_url: updated.avatar_url || null,
         is_admin: isAdmin,
         isAdmin: isAdmin,
         gems: updated.gems,

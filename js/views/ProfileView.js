@@ -65,6 +65,13 @@ export class ProfileView {
     this.btnSwitchUserId = this.$('#btnSwitchUserId');
     this.uCustomIdStatus = this.$('#uCustomIdStatus');
 
+    // Avatar Upload UI inside #profileDlg
+    this.profileAvatarImg = this.$('#profileAvatarImg');
+    this.profileAvatarFallback = this.$('#profileAvatarFallback');
+    this.profileAvatarInput = this.$('#profileAvatarInput');
+    this.btnUploadAvatar = this.$('#btnUploadAvatar');
+    this.btnClearAvatar = this.$('#btnClearAvatar');
+
     // Country search filter - Vietnamese accent-insensitive matching
     this._countrySearchInput = this.inputs.countrySearch;
     this._allCountryOptions = WORLD_COUNTRIES;
@@ -197,25 +204,17 @@ export class ProfileView {
     };
 
     // Dual-Range Era Slider (Phase 2 replacement for single-handle Era slider)
-    // Replaces single handle with 2-way range: #fEraFrom + #fEraTo number inputs
-    // + paired number inputs with step="1", 500–2026 range.
-    // Era metadata tagged with eraType: 'real' | 'fictional' and eraConfidence: 'verified' | 'unknown'.
-    // Never fabricate a fictional character's birth year from the work's release date.
+    // Allows free typing inside #fEraFrom / #fEraTo without snapping on input;
+    // clamps, swaps (if from > to), syncs sliders, and saves on blur/change/Enter.
     const eraMin = 500;
     const eraMax = 2026;
-    const syncEraPair = (nextFrom, nextTo) => {
-      const f = Math.max(eraMin, Math.min(eraMax, Math.round(Number(nextFrom) || eraMin)));
-      const tVal = Math.max(eraMin, Math.min(eraMax, Math.round(Number(nextTo) || eraMax)));
-      const clampedFrom = Math.min(f, tVal);
-      const clampedTo = Math.max(f, tVal);
-      profileModel.setField('eraFrom', clampedFrom);
-      profileModel.setField('eraTo', clampedTo);
-      profileModel.setField('era', clampedFrom);
-      const elsFrom = [this.$('#eraFromRange'), this.$('#fEraFrom')].filter(Boolean);
-      const elsTo = [this.$('#eraToRange'), this.$('#fEraTo')].filter(Boolean);
-      elsFrom.forEach(el => { el.value = clampedFrom; });
-      elsTo.forEach(el => { el.value = clampedTo; });
-      const text = `${clampedFrom}–${clampedTo}`;
+    const fromRangeEl = this.$('#eraFromRange');
+    const toRangeEl = this.$('#eraToRange');
+    const fromNumEl = this.$('#fEraFrom');
+    const toNumEl = this.$('#fEraTo');
+
+    const updateEraLabel = (a, b) => {
+      const text = `${a}–${b}`;
       if (this.outputs.eraOut) this.outputs.eraOut.textContent = text;
       if (this.labels.lblEra) {
         this.labels.lblEra.innerHTML = `${L === 'vi' ? 'Mốc lịch sử: ' : 'Historical Era: '}<output id="eraOut">${text}</output>`;
@@ -223,27 +222,78 @@ export class ProfileView {
       }
     };
 
+    const syncEraPair = (nextFrom, nextTo) => {
+      const parsedFrom = parseInt(String(nextFrom ?? '').trim(), 10);
+      const parsedTo = parseInt(String(nextTo ?? '').trim(), 10);
+      const f = Number.isFinite(parsedFrom) ? Math.max(eraMin, Math.min(eraMax, parsedFrom)) : eraMin;
+      const tVal = Number.isFinite(parsedTo) ? Math.max(eraMin, Math.min(eraMax, parsedTo)) : eraMax;
+      const clampedFrom = Math.min(f, tVal);
+      const clampedTo = Math.max(f, tVal);
+      profileModel.setField('eraFrom', clampedFrom);
+      profileModel.setField('eraTo', clampedTo);
+      profileModel.setField('era', clampedFrom);
+      if (fromRangeEl) fromRangeEl.value = String(clampedFrom);
+      if (toRangeEl) toRangeEl.value = String(clampedTo);
+      if (fromNumEl) fromNumEl.value = String(clampedFrom);
+      if (toNumEl) toNumEl.value = String(clampedTo);
+      updateEraLabel(clampedFrom, clampedTo);
+    };
+
     const curEraFrom = Number(profileModel.getField('eraFrom'));
     const curEraTo = Number(profileModel.getField('eraTo'));
-    const initFrom = Number.isFinite(curEraFrom) ? curEraFrom : eraMin;
-    const initTo = Number.isFinite(curEraTo) ? curEraTo : eraMax;
+    const initFrom = Number.isFinite(curEraFrom) ? Math.max(eraMin, Math.min(eraMax, Math.round(curEraFrom))) : eraMin;
+    const initTo = Number.isFinite(curEraTo) ? Math.max(eraMin, Math.min(eraMax, Math.round(curEraTo))) : eraMax;
 
-    [this.$('#eraFromRange'), this.$('#fEraFrom')].filter(Boolean).forEach(el => {
+    // Range sliders update immediately
+    if (fromRangeEl) {
+      fromRangeEl.min = eraMin;
+      fromRangeEl.max = eraMax;
+      fromRangeEl.step = 1;
+      fromRangeEl.value = String(initFrom);
+      fromRangeEl.oninput = () => syncEraPair(fromRangeEl.value, toRangeEl ? toRangeEl.value : initTo);
+      fromRangeEl.onchange = () => syncEraPair(fromRangeEl.value, toRangeEl ? toRangeEl.value : initTo);
+    }
+    if (toRangeEl) {
+      toRangeEl.min = eraMin;
+      toRangeEl.max = eraMax;
+      toRangeEl.step = 1;
+      toRangeEl.value = String(initTo);
+      toRangeEl.oninput = () => syncEraPair(fromRangeEl ? fromRangeEl.value : initFrom, toRangeEl.value);
+      toRangeEl.onchange = () => syncEraPair(fromRangeEl ? fromRangeEl.value : initFrom, toRangeEl.value);
+    }
+
+    // Number inputs allow free typing (no clamp/overwrite on input).
+    // Commit, clamp, auto-swap, and sync sliders ONLY on blur / change / Enter.
+    [fromNumEl, toNumEl].filter(Boolean).forEach((el, idx) => {
       el.min = eraMin;
       el.max = eraMax;
       el.step = 1;
-      el.value = initFrom;
-      el.oninput = () => syncEraPair(el.value, this.$('#fEraTo')?.value ?? initTo);
-      el.onchange = () => syncEraPair(el.value, this.$('#fEraTo')?.value ?? initTo);
-    });
-
-    [this.$('#eraToRange'), this.$('#fEraTo')].filter(Boolean).forEach(el => {
-      el.min = eraMin;
-      el.max = eraMax;
-      el.step = 1;
-      el.value = initTo;
-      el.oninput = () => syncEraPair(this.$('#fEraFrom')?.value ?? initFrom, el.value);
-      el.onchange = () => syncEraPair(this.$('#fEraFrom')?.value ?? initFrom, el.value);
+      el.value = String(idx === 0 ? initFrom : initTo);
+      el.oninput = () => {
+        // Do NOT overwrite el.value while actively typing or clearing
+        const rawFrom = fromNumEl ? fromNumEl.value : initFrom;
+        const rawTo = toNumEl ? toNumEl.value : initTo;
+        if (rawFrom !== '' && rawTo !== '' && rawFrom !== '-' && rawTo !== '-') {
+          const pf = parseInt(rawFrom, 10);
+          const pt = parseInt(rawTo, 10);
+          if (Number.isFinite(pf) && Number.isFinite(pt)) {
+            updateEraLabel(pf, pt);
+          }
+        }
+      };
+      const commit = () => syncEraPair(
+        fromNumEl ? fromNumEl.value : initFrom,
+        toNumEl ? toNumEl.value : initTo
+      );
+      el.onchange = commit;
+      el.onblur = commit;
+      el.onkeydown = e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+          el.blur();
+        }
+      };
     });
 
     // Era type & confidence tags (metadata)
@@ -452,6 +502,102 @@ export class ProfileView {
         trigger();
       }
     });
+  }
+
+  updateAvatarPreview(avatarUrl) {
+    const clean = (typeof avatarUrl === 'string' && avatarUrl.trim()) ? avatarUrl.trim() : null;
+    if (this.profileAvatarImg) {
+      if (clean) {
+        this.profileAvatarImg.src = clean;
+        this.profileAvatarImg.hidden = false;
+      } else {
+        this.profileAvatarImg.removeAttribute('src');
+        this.profileAvatarImg.hidden = true;
+      }
+    }
+    if (this.profileAvatarFallback) {
+      this.profileAvatarFallback.hidden = Boolean(clean);
+    }
+    if (this.btnClearAvatar) {
+      this.btnClearAvatar.hidden = !clean;
+    }
+  }
+
+  _cropResizeAvatarFile(file) {
+    const MAX_BYTES = 5 * 1024 * 1024;
+    return new Promise((resolve, reject) => {
+      if (!file) return reject(new Error('Chưa chọn tệp ảnh.'));
+      if (!/^image\/(png|jpeg|webp)$/i.test(file.type || '')) {
+        return reject(new Error('Chỉ hỗ trợ ảnh PNG, JPEG hoặc WebP.'));
+      }
+      if (file.size > MAX_BYTES) {
+        return reject(new Error('Dung lượng ảnh vượt quá 5MB. Vui lòng chọn ảnh nhỏ hơn.'));
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Tệp ảnh không hợp lệ hoặc bị hỏng.'));
+        img.onload = () => {
+          const size = 200;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          const srcW = img.naturalWidth || img.width;
+          const srcH = img.naturalHeight || img.height;
+          const side = Math.min(srcW, srcH);
+          const sx = Math.max(0, Math.round((srcW - side) / 2));
+          const sy = Math.max(0, Math.round((srcH - side) / 2));
+          ctx.clearRect(0, 0, size, size);
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+
+          let dataUrl = '';
+          try {
+            dataUrl = canvas.toDataURL('image/webp', 0.82);
+          } catch (_) {}
+          if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          }
+          if (dataUrl.length > 180 * 1024) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.68);
+          }
+          resolve(dataUrl);
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  bindAvatarUpload(profileModel, onStatus = null) {
+    if (!profileModel) return;
+    this.updateAvatarPreview(profileModel.getAvatarUrl ? profileModel.getAvatarUrl() : null);
+
+    if (this.btnUploadAvatar && this.profileAvatarInput) {
+      this.btnUploadAvatar.onclick = () => this.profileAvatarInput.click();
+      this.profileAvatarInput.onchange = async () => {
+        const file = this.profileAvatarInput.files && this.profileAvatarInput.files[0];
+        this.profileAvatarInput.value = '';
+        if (!file) return;
+        try {
+          const dataUrl = await this._cropResizeAvatarFile(file);
+          profileModel.setAvatarUrl(dataUrl);
+          this.updateAvatarPreview(dataUrl);
+          if (typeof onStatus === 'function') onStatus('✅ Đã cập nhật ảnh đại diện!');
+        } catch (err) {
+          if (typeof onStatus === 'function') onStatus(`⚠️ ${err && err.message ? err.message : 'Lỗi tải ảnh'}`);
+        }
+      };
+    }
+
+    if (this.btnClearAvatar) {
+      this.btnClearAvatar.onclick = () => {
+        profileModel.clearAvatarUrl();
+        this.updateAvatarPreview(null);
+        if (typeof onStatus === 'function') onStatus('Đã xóa ảnh đại diện.');
+      };
+    }
   }
 
   openProfileModal() {

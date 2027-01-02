@@ -59,6 +59,9 @@ export class BgmPlayerView {
     this.root = this.$('#bgmPlayer');
     this.dragHandle = this.$('#bgmDragHandle');
     this.body = this.$('#bgmBody');
+    this.vizToggleBtn = this.$('#bgmVizToggleBtn');
+    this.vizBars = this.$('#bgmVizBars');
+    this.bottomVizEl = this.$('#bottomAudioVisualizer');
     this.minBtn = this.$('#bgmMinBtn');
     this.pill = this.$('#bgmPill');
     this.trackLabel = this.$('#bgmTrackLabel');
@@ -75,6 +78,8 @@ export class BgmPlayerView {
     this.embedHost = this.$('#bgmEmbedHost');
 
     this.enabled = this._load(STORAGE_KEYS.enabled, true);
+    this.visualizerEnabled = Boolean(this._load('wg_music_visualizer', false));
+    this.bottomVisualizerEnabled = Boolean(this._load('wg_bottom_viz', false));
     this.customUrl = this._loadRaw(STORAGE_KEYS.url, '');
     this.volume = Number(this._load(STORAGE_KEYS.vol, 0.35));
     if (!Number.isFinite(this.volume)) this.volume = 0.35;
@@ -92,6 +97,7 @@ export class BgmPlayerView {
     this.isPlaying = false;
     this._wasPlayingBeforeDuck = false;
     this._duckedByMythic = false;
+    this._wasPlayingBeforeVideo = false;
     this._iframe = null;
 
     // Built-in ambient Web Audio synth state
@@ -202,6 +208,17 @@ export class BgmPlayerView {
       this.volSlider.oninput = () => this.setVolume(Number(this.volSlider.value) / 100);
     }
     if (this.minBtn) this.minBtn.onclick = () => this.setMinimized(true);
+    if (this.vizToggleBtn) {
+      this.vizToggleBtn.onclick = () => {
+        const next = !this.visualizerEnabled;
+        if (this.userProfileModel && typeof this.userProfileModel.setMusicVisualizerEnabled === 'function') {
+          this.userProfileModel.setMusicVisualizerEnabled(next);
+        }
+        this.setVisualizerEnabled(next);
+        const chk = typeof document !== 'undefined' ? document.getElementById('sMusicVisualizer') : null;
+        if (chk) chk.checked = next;
+      };
+    }
     if (this.pill) this.pill.onclick = () => this.setMinimized(false);
     if (this.loadBtn) this.loadBtn.onclick = () => this.loadCustomUrl(this.urlInput ? this.urlInput.value : '');
     if (this.urlInput) {
@@ -222,7 +239,40 @@ export class BgmPlayerView {
         const playing = Boolean(e && e.detail && e.detail.playing);
         this.handleMythicAudioState(playing);
       });
+      window.addEventListener('way:visualizer-setting', e => {
+        this.setVisualizerEnabled(Boolean(e && e.detail && e.detail.enabled));
+      });
+      window.addEventListener('way:bottom-viz-setting', e => {
+        this.setBottomVisualizerEnabled(Boolean(e && e.detail && e.detail.enabled));
+      });
       window.addEventListener('resize', () => this._clampPosition());
+    }
+  }
+
+  setVisualizerEnabled(flag) {
+    this.visualizerEnabled = Boolean(flag);
+    this._save('wg_music_visualizer', this.visualizerEnabled);
+    this._syncUI();
+  }
+
+  setBottomVisualizerEnabled(flag) {
+    this.bottomVisualizerEnabled = Boolean(flag);
+    this._save('wg_bottom_viz', this.bottomVisualizerEnabled);
+    this._syncUI();
+  }
+
+  pauseForVideo() {
+    this._wasPlayingBeforeVideo = Boolean(this.isPlaying);
+    if (this.isPlaying) {
+      this.pause();
+    }
+  }
+
+  restoreAfterVideo() {
+    const shouldResume = Boolean(this._wasPlayingBeforeVideo);
+    this._wasPlayingBeforeVideo = false;
+    if (shouldResume && this.enabled && !this.isPlaying) {
+      this.play();
     }
   }
 
@@ -338,6 +388,20 @@ export class BgmPlayerView {
     }
     if (this.duckBadge) {
       this.duckBadge.hidden = !this._duckedByMythic;
+    }
+    const vizActive = Boolean(this.visualizerEnabled === true && this.isPlaying === true);
+    if (this.vizBars) {
+      this.vizBars.hidden = !vizActive;
+      this.vizBars.classList.toggle('is-active', vizActive);
+    }
+    if (this.vizToggleBtn) {
+      this.vizToggleBtn.classList.toggle('is-on', this.visualizerEnabled);
+      this.vizToggleBtn.setAttribute('aria-pressed', String(this.visualizerEnabled));
+    }
+    const bottomVizActive = Boolean(this.bottomVisualizerEnabled === true && this.isPlaying === true);
+    if (this.bottomVizEl) {
+      this.bottomVizEl.hidden = !bottomVizActive;
+      this.bottomVizEl.classList.toggle('is-active', bottomVizActive);
     }
     if (this.trackLabel) {
       this.trackLabel.textContent = (this.media && this.media.label)

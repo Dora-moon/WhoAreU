@@ -8,24 +8,85 @@ import { SECRET_RECIPES } from '../data/SecretRecipes.js';
 import { computeCandidateSelectionWeight, getCandidateSelectionKey } from './ScoringEngine.js';
 
 export const DEFAULT_RARITY_WEIGHTS = Object.freeze({
-  myth: 2,     // 2% Mythic
-  rare: 12,    // 12% Rare baseline
-  mid: 28,     // 28% Mid
-  common: 58   // 58% Common
+  common: 48,     // 48% COMMON (Slate/Silver)
+  uncommon: 24,   // 24% UNCOMMON (Emerald Green)
+  rare: 14.5,     // 14.5% RARE (Sky Blue)
+  epic: 9.5,      // 9.5% EPIC (Violet/Amethyst)
+  legendary: 2.5, // 2.5% LEGENDARY (Radiant Gold)
+  myth: 1.5       // 1.5% MYTHIC (Crimson/Prismatic Holographic — HIGHEST)
 });
 
 export const RARITY_WEIGHTS = {
-  myth: 2,
-  rare: 12,
-  mid: 28,
-  common: 58
+  common: 48,
+  uncommon: 24,
+  rare: 14.5,
+  epic: 9.5,
+  legendary: 2.5,
+  myth: 1.5
 };
 
 export const ADMIN_RATES_KEY = 'wg_admin_rates_v1';
 export const ADMIN_FORCE_RECIPE_KEY = 'wg_admin_force_recipe_100_v1';
 
-export const TIERS = ['myth', 'rare', 'mid', 'common'];
+// Ordered highest -> lowest
+export const TIERS = ['myth', 'legendary', 'epic', 'rare', 'uncommon', 'common'];
+
+// Tier rank index (higher = rarer)
+export const TIER_RANK = Object.freeze({
+  common: 1,
+  uncommon: 2,
+  rare: 3,
+  epic: 4,
+  legendary: 5,
+  myth: 6
+});
+
+// Rare-or-higher tiers (reset Pity 10 counter and satisfy PITY_MAX guarantee)
+export const RARE_PLUS_TIERS = Object.freeze(['rare', 'epic', 'legendary', 'myth']);
+
+// Legendary-or-higher tiers (reset Legendary Pity 25 counter and satisfy LEG_PITY_MAX guarantee)
+export const LEGENDARY_PLUS_TIERS = Object.freeze(['legendary', 'myth']);
+
+/**
+ * Single canonical rarity normalizer used across all models, views, and APIs.
+ * Preserves backward compatibility with legacy aliases:
+ *   mid -> uncommon, covert -> rare, mythic/myth -> myth
+ */
+export function normalizeTier(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return 'common';
+  if (s === 'myth' || s === 'mythic' || s === 'limit') return 'myth';
+  if (s === 'legendary' || s === 'legend') return 'legendary';
+  if (s === 'epic') return 'epic';
+  if (s === 'rare' || s === 'covert') return 'rare';
+  if (s === 'uncommon' || s === 'mid' || s === 'classified' || s === 'restricted') return 'uncommon';
+  if (s === 'common' || s === 'mil-spec' || s === 'consumer') return 'common';
+  return 'common';
+}
+
+export function isRareOrHigher(rawTier) {
+  return RARE_PLUS_TIERS.includes(normalizeTier(rawTier));
+}
+
+export function isLegendaryOrHigher(rawTier) {
+  return LEGENDARY_PLUS_TIERS.includes(normalizeTier(rawTier));
+}
+
+export function getTierDisplayLabel(rawTier) {
+  const t = normalizeTier(rawTier);
+  const map = {
+    common: 'COMMON',
+    uncommon: 'UNCOMMON',
+    rare: 'RARE',
+    epic: 'EPIC',
+    legendary: 'LEGENDARY',
+    myth: 'MYTHIC'
+  };
+  return map[t] || 'COMMON';
+}
+
 export const PITY_MAX = 10;
+export const LEG_PITY_MAX = 25;
 export const WIN_INDEX = 64;
 export const TOTAL_CARDS = 80;
 
@@ -33,7 +94,9 @@ export class GachaModel {
   constructor() {
     GachaModel.instance = this;
     this.storageKey = 'wg_pity';
+    this.legStorageKey = 'wg_leg_pity';
     this.pity = this._loadPity();
+    this.legPity = this._loadLegPity();
     this.userProfileModel = null;
     this._inMemoryForceRecipe100 = false;
   }
@@ -46,20 +109,36 @@ export class GachaModel {
   }
 
   getAdminRateOverrides() {
+    if (!this.isAdminUnlocked()) return null;
     try {
       if (typeof localStorage === 'undefined') return null;
       const raw = localStorage.getItem(ADMIN_RATES_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return null;
+
+      // Detect stale legacy 4-tier overrides (missing uncommon/epic/legendary)
+      // and clear them cleanly so they never corrupt the 6-tier system.
+      const hasAllSixKeys = TIERS.every(k => Object.prototype.hasOwnProperty.call(parsed, k));
+      if (!hasAllSixKeys) {
+        try { localStorage.removeItem(ADMIN_RATES_KEY); } catch (_) {}
+        return null;
+      }
+
       const sanitized = {};
       for (const k of TIERS) {
         const n = Number(parsed[k]);
-        if (!Number.isFinite(n) || n < 0) return null;
+        if (!Number.isFinite(n) || n < 0) {
+          try { localStorage.removeItem(ADMIN_RATES_KEY); } catch (_) {}
+          return null;
+        }
         sanitized[k] = n;
       }
       const total = TIERS.reduce((sum, k) => sum + sanitized[k], 0);
-      if (total <= 0) return null;
+      if (total <= 0) {
+        try { localStorage.removeItem(ADMIN_RATES_KEY); } catch (_) {}
+        return null;
+      }
       return sanitized;
     } catch (e) {
       return null;
@@ -70,7 +149,7 @@ export class GachaModel {
     const sanitized = {};
     for (const k of TIERS) {
       const n = Number(weights[k]);
-      sanitized[k] = Number.isFinite(n) && n >= 0 ? n : DEFAULT_RARITY_WEIGHTS[k];
+      sanitized[k] = Number.isFinite(n) && n >= 0 ? n : 0;
     }
     const total = TIERS.reduce((sum, k) => sum + sanitized[k], 0);
     if (total <= 0) {
@@ -94,79 +173,82 @@ export class GachaModel {
   }
 
   /**
-   * Normalized Rarity Drop Table with Luck & Soft/Hard Pity.
-   * - Base rates: common 58%, mid 28%, rare 12%, myth 2% (sum = 100%).
+   * Normalized 6-Tier Rarity Drop Table with Luck & Soft/Hard Pity.
+   * Base rates: common 46%, uncommon 24%, rare 14%, epic 10%, legendary 4.5%, myth 1.5% (sum = 100%).
    * - skillLuckPct strictly capped at 10 (0..10).
-   * - Shifts probability mass from common (and mid if common bottoms out)
-   *   into rare (+0.75 * shift) and myth (+0.25 * shift).
-   * - Soft Pity: pityCounter === 8 adds +18% to rare+, pityCounter === 9 adds +36%.
-   * - Hard Pity: pityCounter >= 10 forces rare/myth (100% combined).
-   * Always guarantees every rate >= 0 and exact sum === 100.
+   * - Soft Pity: pityCounter === 8 adds +18%, pityCounter === 9 adds +36% shift into Rare+.
+   * - Hard Pity: pityCounter >= 10 forces 100% Rare+ (rare/epic/legendary/myth).
    */
   getEffectiveRarityRates({ skillLuckPct = 0, charmLuckPct = 0, pityCounter = 0 } = {}) {
-    const base = {
-      common: DEFAULT_RARITY_WEIGHTS.common,
-      mid: DEFAULT_RARITY_WEIGHTS.mid,
-      rare: DEFAULT_RARITY_WEIGHTS.rare,
-      myth: DEFAULT_RARITY_WEIGHTS.myth
-    };
+    const base = { ...DEFAULT_RARITY_WEIGHTS };
 
     const cappedSkillLuck = Math.max(0, Math.min(10, Number(skillLuckPct) || 0));
     const safeCharmLuck = Math.max(0, Number(charmLuckPct) || 0);
     const totalLuck = cappedSkillLuck + safeCharmLuck;
     const pity = Math.max(0, Math.floor(Number(pityCounter) || 0));
 
-    // Hard Pity: force 100% Rare+ preserving Rare/Myth ratio after luck bonus
+    // Hard Pity: force 100% Rare+ preserving relative ratios across rare/epic/legendary/myth
     if (pity >= PITY_MAX) {
-      const rareRaw = base.rare + 0.75 * totalLuck;
-      const mythRaw = base.myth + 0.25 * totalLuck;
-      const rpTotal = rareRaw + mythRaw;
-      const rare = rpTotal > 0 ? +((rareRaw / rpTotal) * 100).toFixed(4) : 85;
-      const myth = +(100 - rare).toFixed(4);
-      return { common: 0, mid: 0, rare, myth };
+      const rareRaw = base.rare + 0.45 * totalLuck;
+      const epicRaw = base.epic + 0.30 * totalLuck;
+      const legRaw = base.legendary + 0.17 * totalLuck;
+      const mythRaw = base.myth + 0.08 * totalLuck;
+      const rpTotal = rareRaw + epicRaw + legRaw + mythRaw;
+      const rare = rpTotal > 0 ? +((rareRaw / rpTotal) * 100).toFixed(4) : 46.67;
+      const epic = rpTotal > 0 ? +((epicRaw / rpTotal) * 100).toFixed(4) : 33.33;
+      const legendary = rpTotal > 0 ? +((legRaw / rpTotal) * 100).toFixed(4) : 15;
+      const myth = Math.max(0, +(100 - rare - epic - legendary).toFixed(4));
+      return { common: 0, uncommon: 0, rare, epic, legendary, myth };
     }
 
     const softPityBonus = pity === 9 ? 36 : pity === 8 ? 18 : 0;
     const totalShift = totalLuck + softPityBonus;
 
     let common = base.common;
-    let mid = base.mid;
+    let uncommon = base.uncommon;
     let rare = base.rare;
+    let epic = base.epic;
+    let legendary = base.legendary;
     let myth = base.myth;
 
     if (totalShift > 0) {
-      const maxAvailableShift = common + mid;
+      const maxAvailableShift = common + uncommon;
       const appliedShift = Math.min(totalShift, maxAvailableShift);
 
-      // Pull from common first, then mid if common bottoms out
+      // Pull from common first, then uncommon if common bottoms out
       const fromCommon = Math.min(common, appliedShift);
       common -= fromCommon;
-      const fromMid = Math.min(mid, appliedShift - fromCommon);
-      mid -= fromMid;
+      const fromUncommon = Math.min(uncommon, appliedShift - fromCommon);
+      uncommon -= fromUncommon;
 
-      rare += 0.75 * appliedShift;
-      myth += 0.25 * appliedShift;
+      rare += 0.45 * appliedShift;
+      epic += 0.30 * appliedShift;
+      legendary += 0.17 * appliedShift;
+      myth += 0.08 * appliedShift;
     }
 
-    // Clamp & normalize so all rates >= 0 and sum === 100
     common = Math.max(0, common);
-    mid = Math.max(0, mid);
+    uncommon = Math.max(0, uncommon);
     rare = Math.max(0, rare);
+    epic = Math.max(0, epic);
+    legendary = Math.max(0, legendary);
     myth = Math.max(0, myth);
 
-    const sum = common + mid + rare + myth;
+    const sum = common + uncommon + rare + epic + legendary + myth;
     if (sum <= 0) return { ...base };
 
     common = +((common / sum) * 100).toFixed(4);
-    mid = +((mid / sum) * 100).toFixed(4);
+    uncommon = +((uncommon / sum) * 100).toFixed(4);
     rare = +((rare / sum) * 100).toFixed(4);
-    myth = +(100 - common - mid - rare).toFixed(4);
+    epic = +((epic / sum) * 100).toFixed(4);
+    legendary = +((legendary / sum) * 100).toFixed(4);
+    myth = +(100 - common - uncommon - rare - epic - legendary).toFixed(4);
     if (myth < 0) {
       common = Math.max(0, +(common + myth).toFixed(4));
       myth = 0;
     }
 
-    return { common, mid, rare, myth };
+    return { common, uncommon, rare, epic, legendary, myth };
   }
 
   getCurrentLuckBreakdown() {
@@ -193,7 +275,9 @@ export class GachaModel {
     const pityCounter = this.getPity();
     const softPityBonus = pityCounter === 9 ? 36 : pityCounter === 8 ? 18 : 0;
     const isHardPity = pityCounter >= PITY_MAX;
-    const rates = this.getEffectiveRarityRates({ skillLuckPct, charmLuckPct, pityCounter });
+    const rates = this.isAdminUnlocked() && this.getAdminRateOverrides()
+      ? this.getNormalizedRates(this.getAdminRateOverrides())
+      : this.getEffectiveRarityRates({ skillLuckPct, charmLuckPct, pityCounter });
 
     return {
       rates,
@@ -205,7 +289,7 @@ export class GachaModel {
       pityCounter,
       softPityBonus,
       isHardPity,
-      formatted: `Common ${rates.common.toFixed(1)}% · Mid ${rates.mid.toFixed(1)}% · Rare ${rates.rare.toFixed(1)}% · Mythic ${rates.myth.toFixed(1)}%`
+      formatted: `Common ${rates.common.toFixed(1)}% · Uncommon ${rates.uncommon.toFixed(1)}% · Rare ${rates.rare.toFixed(1)}% · Epic ${rates.epic.toFixed(1)}% · Legendary ${rates.legendary.toFixed(1)}% · Mythic ${rates.myth.toFixed(1)}%`
     };
   }
 
@@ -271,6 +355,23 @@ export class GachaModel {
     } catch (e) {}
   }
 
+  _loadLegPity() {
+    try {
+      if (typeof localStorage === 'undefined') return 0;
+      const v = localStorage.getItem(this.legStorageKey);
+      return v == null ? 0 : Math.max(0, Number(JSON.parse(v)) || 0);
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  _saveLegPity() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      localStorage.setItem(this.legStorageKey, JSON.stringify(this.legPity));
+    } catch (e) {}
+  }
+
   getPity() {
     return this.pity;
   }
@@ -281,8 +382,22 @@ export class GachaModel {
     return this.pity;
   }
 
+  getLegPity() {
+    return this.legPity;
+  }
+
+  setLegPity(val) {
+    this.legPity = Math.max(0, Number(val) || 0);
+    this._saveLegPity();
+    return this.legPity;
+  }
+
   isPityGuaranteed() {
     return this.pity >= PITY_MAX;
+  }
+
+  isLegPityGuaranteed() {
+    return this.legPity >= LEG_PITY_MAX;
   }
 
   incrementPity() {
@@ -297,25 +412,85 @@ export class GachaModel {
     return this.pity;
   }
 
+  incrementLegPity() {
+    this.legPity += 1;
+    this._saveLegPity();
+    return this.legPity;
+  }
+
+  resetLegPity() {
+    this.legPity = 0;
+    this._saveLegPity();
+    return this.legPity;
+  }
+
   recordWinnerTier(tier) {
-    // A Rare+ pull (rare or MYTHIC) resets the pity counter.
-    // A common/mid pull increments it. If it reaches PITY_MAX the next
-    // pull is guaranteed Rare+ and the counter is reset immediately after.
-    if (tier === 'rare' || tier === 'myth') {
+    // 2-tier Pity:
+    //   - Rare+ (rare, epic, legendary, myth) resets pityCounter (10-pull RARE+ pity).
+    //   - Legendary+ (legendary, myth) resets legPityCounter (25-pull LEGENDARY+ pity).
+    if (isRareOrHigher(tier)) {
       this.resetPity();
     } else {
       this.incrementPity();
+    }
+    if (isLegendaryOrHigher(tier)) {
+      this.resetLegPity();
+    } else {
+      this.incrementLegPity();
     }
     return this.pity;
   }
 
   // Returns the tier to force for this pull, or null for a normal roll.
-  // When pity has hit PITY_MAX the next pull is guaranteed Rare+.
-  forceTierIfNeeded(byTier) {
+  // When pity has hit PITY_MAX the next pull is guaranteed Rare-or-higher.
+  forceTierIfNeeded(byTier = null) {
     if (!this.isPityGuaranteed()) return null;
-    if (byTier.rare && byTier.rare.length) return 'rare';
-    if (byTier.myth && byTier.myth.length) return 'myth';
-    return null;
+    if (byTier) {
+      for (const t of RARE_PLUS_TIERS) {
+        if (byTier[t] && byTier[t].length) return t;
+      }
+    }
+    return 'rare';
+  }
+
+  // Group a pool into all 6 canonical tier buckets (normalizing legacy aliases).
+  _bucketByTier(pool) {
+    const byTier = {
+      myth: [],
+      legendary: [],
+      epic: [],
+      rare: [],
+      uncommon: [],
+      common: []
+    };
+    (Array.isArray(pool) ? pool : []).forEach(card => {
+      if (!card || typeof card !== 'object') return;
+      const t = normalizeTier(card.tier || card.rarity);
+      byTier[t].push(card);
+    });
+    return byTier;
+  }
+
+  // Returns counts for each canonical tier bucket (for diagnostic logging).
+  _getPoolCounts(byTier) {
+    const counts = {};
+    for (const k of TIERS) {
+      counts[k] = Array.isArray(byTier[k]) ? byTier[k].length : 0;
+    }
+    return counts;
+  }
+
+  // Clone a candidate card and lock its assigned/rolled canonical rarity.
+  _promoteCardToTier(card, targetTier, wasFallback = false) {
+    if (!card || typeof card !== 'object') return null;
+    const t = normalizeTier(targetTier);
+    const out = {
+      ...card,
+      tier: t,
+      rarity: getTierDisplayLabel(t)
+    };
+    if (wasFallback) out._promotedFromFallback = true;
+    return out;
   }
 
   // Convert rgb(r, g, b) / rgba(r, g, b, a) / #rgb / #rrggbb to lowercase #rrggbb.
@@ -513,24 +688,80 @@ export class GachaModel {
     };
   }
 
-  pickTier(byTier, forceTier = null) {
-    if (forceTier && byTier[forceTier] && byTier[forceTier].length) {
-      return forceTier;
+  /**
+   * Roll a rarity tier strictly from effective weights / normalized rates.
+   * CRITICAL: Does NOT skip empty high-tier buckets — if Admin sets MYTHIC=100%
+   * (or RARE=100%) or normal RNG rolls MYTHIC/LEGENDARY/EPIC/RARE, pickTier()
+   * ALWAYS returns that rolled tier. buildWheel()/buildMultiPulls() handle
+   * promoting a fallback candidate while retaining the rolled rarity.
+   */
+  pickTier(_byTier = null, forceTier = null) {
+    if (forceTier) {
+      return normalizeTier(forceTier);
     }
-    const available = TIERS.filter(k => byTier[k] && byTier[k].length);
-    if (!available.length) return 'common';
 
     const weights = this.getEffectiveWeights();
-    const totalWeight = available.reduce((sum, k) => sum + Math.max(0, Number(weights[k]) || 0), 0);
+    const totalWeight = TIERS.reduce((sum, k) => sum + Math.max(0, Number(weights[k]) || 0), 0);
     if (totalWeight <= 0) {
-      return available[Math.floor(Math.random() * available.length)];
+      return 'common';
     }
+
     let r = Math.random() * totalWeight;
-    for (const k of available) {
-      r -= Math.max(0, Number(weights[k]) || 0);
+    for (const k of TIERS) {
+      const w = Math.max(0, Number(weights[k]) || 0);
+      if (w <= 0) continue;
+      r -= w;
       if (r <= 0) return k;
     }
-    return available[available.length - 1];
+
+    // Floating-point safety: return last tier with positive weight
+    for (let i = TIERS.length - 1; i >= 0; i--) {
+      if (Math.max(0, Number(weights[TIERS[i]]) || 0) > 0) return TIERS[i];
+    }
+    return 'common';
+  }
+
+  /**
+   * Roll a Rare-or-higher tier according to relative weights across rare/epic/legendary/myth.
+   * Respects Admin overrides (e.g. MYTHIC=100% -> always returns 'myth').
+   */
+  _pickRarePlusTier() {
+    const weights = this.getEffectiveWeights();
+    const rpTotal = RARE_PLUS_TIERS.reduce((sum, k) => sum + Math.max(0, Number(weights[k]) || 0), 0);
+    if (rpTotal <= 0) {
+      return 'rare';
+    }
+    let r = Math.random() * rpTotal;
+    for (const k of RARE_PLUS_TIERS) {
+      const w = Math.max(0, Number(weights[k]) || 0);
+      if (w <= 0) continue;
+      r -= w;
+      if (r <= 0) return k;
+    }
+    for (let i = RARE_PLUS_TIERS.length - 1; i >= 0; i--) {
+      if (Math.max(0, Number(weights[RARE_PLUS_TIERS[i]]) || 0) > 0) return RARE_PLUS_TIERS[i];
+    }
+    return 'rare';
+  }
+
+  /**
+   * Roll a Legendary-or-higher tier (legendary / myth) using relative weights.
+   * Used when 25-pull Legendary Pity triggers.
+   */
+  _pickLegendaryPlusTier() {
+    const weights = this.getEffectiveWeights();
+    const lpTotal = LEGENDARY_PLUS_TIERS.reduce((sum, k) => sum + Math.max(0, Number(weights[k]) || 0), 0);
+    if (lpTotal <= 0) {
+      return 'legendary';
+    }
+    let r = Math.random() * lpTotal;
+    for (const k of LEGENDARY_PLUS_TIERS) {
+      const w = Math.max(0, Number(weights[k]) || 0);
+      if (w <= 0) continue;
+      r -= w;
+      if (r <= 0) return k;
+    }
+    return 'legendary';
   }
 
   getOwnedKeySet() {
@@ -566,10 +797,10 @@ export class GachaModel {
       ? options.antiDupReduction
       : this.getAntiDupReduction();
 
-    const byTierTotals = { myth: 0, rare: 0, mid: 0, common: 0 };
+    const byTierTotals = { myth: 0, legendary: 0, epic: 0, rare: 0, uncommon: 0, common: 0 };
     const meta = pool.map(c => {
       const w = computeCandidateSelectionWeight(c, { ownedKeys, antiDupReduction });
-      const tier = TIERS.includes(c && c.tier) ? c.tier : 'common';
+      const tier = normalizeTier(c && (c.tier || c.rarity));
       byTierTotals[tier] += w.finalWeight;
       return { card: c, tier, ...w };
     });
@@ -578,6 +809,7 @@ export class GachaModel {
       const tierSum = byTierTotals[m.tier] || 1;
       return {
         ...m.card,
+        tier: m.tier,
         score: m.score,
         isOwned: m.isOwned,
         dupPenalty: m.dupPenalty,
@@ -615,17 +847,11 @@ export class GachaModel {
   }
 
   buildWheel(pool, forceRare = false) {
-    const byTier = { myth: [], rare: [], mid: [], common: [] };
-    pool.forEach(card => {
-      const t = card.tier || 'common';
-      if (byTier[t]) byTier[t].push(card);
-      else byTier.common.push(card);
-    });
-
-    // Fallback if tier lists are empty
-    ['myth', 'rare', 'mid', 'common'].forEach(t => {
-      if (!byTier[t].length) byTier[t] = pool;
-    });
+    const validPool = Array.isArray(pool) ? pool.filter(c => c && typeof c === 'object') : [];
+    const byTier = this._bucketByTier(validPool);
+    const poolCounts = this._getPoolCounts(byTier);
+    const effectiveWeights = this.getEffectiveWeights();
+    const normalizedRates = this.getNormalizedRates(effectiveWeights);
 
     const pick = arr => this.pickWeightedCard(arr);
     const list = [];
@@ -633,22 +859,42 @@ export class GachaModel {
 
     for (let i = 0; i < TOTAL_CARDS; i++) {
       const tier = this.pickTier(byTier);
-      let c = pick(byTier[tier]);
-      for (let j = 0; j < 3 && c === prev && byTier[tier].length > 1; j++) {
-        c = pick(byTier[tier]);
+      const naturalBucket = byTier[tier];
+      const hasNatural = Array.isArray(naturalBucket) && naturalBucket.length > 0;
+      const sourceArr = hasNatural ? naturalBucket : validPool;
+      let rawCard = pick(sourceArr);
+      for (let j = 0; j < 3 && rawCard === prev && sourceArr.length > 1; j++) {
+        rawCard = pick(sourceArr);
       }
+      const c = this._promoteCardToTier(rawCard, tier, !hasNatural);
       list.push(c);
-      prev = c;
+      prev = rawCard;
     }
 
-    const forceTier = forceRare
-      ? (byTier.rare.length ? 'rare' : (byTier.myth.length ? 'myth' : null))
-      : null;
+    const isAdminOverride = this.isAdminUnlocked() && Boolean(this.getAdminRateOverrides());
+    const forceTier = isAdminOverride
+      ? null
+      : (this.isLegPityGuaranteed()
+        ? this._pickLegendaryPlusTier()
+        : (forceRare ? this._pickRarePlusTier() : null));
     const winTier = this.pickTier(byTier, forceTier);
-    const winner = pick(byTier[winTier]);
+    const naturalWinBucket = byTier[winTier];
+    const fallbackUsed = !(Array.isArray(naturalWinBucket) && naturalWinBucket.length > 0);
+    const rawWinner = pick(fallbackUsed ? validPool : naturalWinBucket);
+    const winner = this._promoteCardToTier(rawWinner, winTier, fallbackUsed);
     list[WIN_INDEX] = winner;
 
-    return { list, winner };
+    const debug = {
+      effectiveWeights,
+      normalizedRates,
+      rolledTier: winTier,
+      poolCounts,
+      fallbackUsed,
+      selectedName: winner ? winner.name : null,
+      selectedTier: winner ? winner.tier : null
+    };
+
+    return { list, winner, debug };
   }
 
   buildMultiPulls(pool, count = 10) {
@@ -667,27 +913,26 @@ export class GachaModel {
       };
     }
 
-    const byTier = { myth: [], rare: [], mid: [], common: [] };
-    validPool.forEach(card => {
-      const t = card.tier || 'common';
-      if (byTier[t]) byTier[t].push(card);
-      else byTier.common.push(card);
-    });
-
+    const byTier = this._bucketByTier(validPool);
+    const poolCounts = this._getPoolCounts(byTier);
+    const effectiveWeights = this.getEffectiveWeights();
+    const normalizedRates = this.getNormalizedRates(effectiveWeights);
     const used = new Set();
     const pick = arr => this.pickWeightedCard(arr);
     const keyOf = c => c.char_key ?? c.pageid ?? c.name;
+    const pityBeforeBatch = this.getPity();
+    const isAdminOverride = this.isAdminUnlocked() && Boolean(this.getAdminRateOverrides());
 
-    const pickUnique = (tierList) => {
-      const primary = (Array.isArray(tierList) && tierList.length) ? tierList : validPool;
-      const unusedPrimary = primary.filter(c => {
+    const pickUniqueFrom = (tier) => {
+      const bucket = byTier[tier] || [];
+      const unusedPrimary = bucket.filter(c => {
         const k = keyOf(c);
         return k != null && !used.has(k);
       });
       if (unusedPrimary.length > 0) {
         const chosen = pick(unusedPrimary);
         used.add(keyOf(chosen));
-        return chosen;
+        return { card: this._promoteCardToTier(chosen, tier, false), fallbackUsed: false };
       }
       const unusedAny = validPool.filter(c => {
         const k = keyOf(c);
@@ -696,32 +941,30 @@ export class GachaModel {
       if (unusedAny.length > 0) {
         const chosen = pick(unusedAny);
         used.add(keyOf(chosen));
-        return chosen;
+        return { card: this._promoteCardToTier(chosen, tier, true), fallbackUsed: true };
       }
       return null;
     };
 
     const pulls = [];
-    const needsGuarantee = this.pity + count >= PITY_MAX;
-    let guaranteeUsed = false;
+    const rollLogs = [];
 
     for (let i = 0; i < count; i++) {
+      const pityBefore = this.getPity();
+      const legPityBefore = this.getLegPity();
+      // When Admin has an explicit rate override (e.g. 100% MYTHIC / 100% RARE),
+      // respect it strictly on every pull in the 10X batch.
       let forceTier = null;
-
-      if (!guaranteeUsed && needsGuarantee) {
-        const hasUnusedRare = byTier.rare.some(c => !used.has(keyOf(c)));
-        const hasUnusedMyth = byTier.myth.some(c => !used.has(keyOf(c)));
-        if (hasUnusedRare && (Math.random() >= 0.08 || !hasUnusedMyth)) {
-          forceTier = 'rare';
-        } else if (hasUnusedMyth) {
-          forceTier = 'myth';
+      if (!isAdminOverride) {
+        if (legPityBefore >= LEG_PITY_MAX - 1) {
+          forceTier = this._pickLegendaryPlusTier();
+        } else if (pityBefore >= PITY_MAX - 1) {
+          forceTier = this._pickRarePlusTier();
         }
-        if (forceTier) guaranteeUsed = true;
       }
-
-      const winTier = this.pickTier(byTier, forceTier);
-      const card = pickUnique(byTier[winTier] && byTier[winTier].length ? byTier[winTier] : validPool);
-      if (!card) {
+      const rolledTier = this.pickTier(byTier, forceTier);
+      const picked = pickUniqueFrom(rolledTier);
+      if (!picked || !picked.card) {
         return {
           insufficientPool: true,
           available: pulls.length,
@@ -731,24 +974,32 @@ export class GachaModel {
         };
       }
 
-      if (guaranteeUsed && forceTier && (card.tier === 'rare' || card.tier === 'myth')) {
-        this.recordWinnerTier(card.tier);
-      } else if (!needsGuarantee) {
-        this.recordWinnerTier(card.tier);
-      }
+      const card = picked.card;
+      // Update both pity counters sequentially using the DELIVERED card's canonical tier.
+      this.recordWinnerTier(card.tier);
+      const pityAfter = this.getPity();
+      const legPityAfter = this.getLegPity();
+
       pulls.push(card);
+      rollLogs.push({
+        mode: '10x',
+        slot: i + 1,
+        effectiveWeights,
+        normalizedRates,
+        rolledTier,
+        pityCounterBefore: pityBefore,
+        pityCounterAfter: pityAfter,
+        legPityCounterBefore: legPityBefore,
+        legPityCounterAfter: legPityAfter,
+        poolCounts,
+        fallbackUsed: picked.fallbackUsed,
+        selectedName: card.name,
+        selectedTier: card.tier
+      });
     }
 
-    if (needsGuarantee && !guaranteeUsed) {
-      const pulledRare = pulls.find(c => c.tier === 'rare' || c.tier === 'myth');
-      if (pulledRare) {
-        this.recordWinnerTier(pulledRare.tier);
-      }
-    }
-
-    const tierWeight = { myth: 4, rare: 3, mid: 2, common: 1 };
     const sortedPulls = [...pulls].sort((a, b) => {
-      const wDiff = (tierWeight[b.tier] || 1) - (tierWeight[a.tier] || 1);
+      const wDiff = (TIER_RANK[normalizeTier(b.tier)] || 1) - (TIER_RANK[normalizeTier(a.tier)] || 1);
       if (wDiff !== 0) return wDiff;
       return ((b.finalRankScore ?? b.score) || 0) - ((a.finalRankScore ?? a.score) || 0);
     });
@@ -756,7 +1007,15 @@ export class GachaModel {
     return {
       insufficientPool: false,
       pulls: sortedPulls,
-      bestCard: sortedPulls[0]
+      bestCard: sortedPulls[0],
+      debug: {
+        pityCounterBefore: pityBeforeBatch,
+        pityCounterAfter: this.getPity(),
+        effectiveWeights,
+        normalizedRates,
+        poolCounts,
+        rolls: rollLogs
+      }
     };
   }
 
@@ -764,10 +1023,12 @@ export class GachaModel {
     const rnd = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
     const pool = offlinePool.map(c => {
       const score = rnd(35, 95);
+      const tier = GachaModel.scoreToTier(score) || 'common';
       return {
         ...c,
         score,
-        tier: score > 85 ? 'rare' : score >= 65 ? 'mid' : 'common'
+        tier,
+        rarity: getTierDisplayLabel(tier)
       };
     });
 
@@ -778,16 +1039,17 @@ export class GachaModel {
     return list.sort(() => Math.random() - 0.5);
   }
 
-  // --- New 3-stage tier mapping ---
-  // rare  = S >= 85%  (Covert / ★ Rare)
-  // mid   = 65 <= S < 85%  (Classified / ★★)
-  // common = 45 <= S < 65%  (Mil-Spec / ★)
-  // < 45%  = dropped (below quality cutoff)
+  // Canonical 6-tier score-to-tier helper (used for idle/natural bucketing only;
+  // actual gacha pull rarity is ALWAYS rolled by pickTier()).
   static scoreToTier(score) {
-    if (score >= 85) return 'rare';
-    if (score >= 65) return 'mid';
-    if (score >= 45) return 'common';
-    return null;
+    const s = Number(score) || 0;
+    if (s >= 97) return 'myth';
+    if (s >= 92) return 'legendary';
+    if (s >= 84) return 'epic';
+    if (s >= 72) return 'rare';
+    if (s >= 56) return 'uncommon';
+    if (s >= 0) return 'common';
+    return 'common';
   }
 }
 

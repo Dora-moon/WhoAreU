@@ -93,25 +93,49 @@
 }
 
 /* ==========================================================================
-   Cartoon Gacha Rarity Tier Accents (Clean Comic Badges, No Neon)
+   6-Tier Cartoon Gacha Rarity Accents (MYTHIC = Highest)
+   COMMON (Slate/Silver), UNCOMMON (Emerald), RARE (Sky Blue),
+   EPIC (Violet/Amethyst), LEGENDARY (Radiant Gold), MYTHIC (Crimson/Prismatic)
    ========================================================================== */
 .t-common {
-  --rc: #3b82f6;
-  --rc2: #60a5fa;
-  --rc-badge: #dbeafe;
-  --rc-text: #1e40af;
+  --rc: #94a3b8;
+  --rc2: #cbd5e1;
+  --rc-badge: #e2e8f0;
+  --rc-text: #334155;
 }
 
+.t-uncommon,
 .t-mid {
-  --rc: #a855f7;
-  --rc2: #c084fc;
-  --rc-badge: #f3e8ff;
-  --rc-text: #6b21a8;
+  --rc: #10b981;
+  --rc2: #34d399;
+  --rc-badge: #d1fae5;
+  --rc-text: #065f46;
 }
 
 .t-rare {
+  --rc: #0ea5e9;
+  --rc2: #38bdf8;
+  --rc-badge: #e0f2fe;
+  --rc-text: #075985;
+}
+
+.t-epic {
+  --rc: #8b5cf6;
+  --rc2: #c084fc;
+  --rc-badge: #f3e8ff;
+  --rc-text: #5b21b6;
+}
+
+.t-legendary {
   --rc: #f59e0b;
-  --rc2: #fbbf24;
+  --rc2: #fde047;
   --rc-badge: #fef3c7;
   --rc-text: #92400e;
+}
+
+.t-myth {
+  --rc: #ec4899;
+  --rc2: #ff007f;
+  --rc-badge: #fce7f3;
+  --rc-text: #9d174d;
 }

@@ -1335,6 +1335,8 @@ export class PhaseBView {
     const upExGrid = document.createElement('div');
     upExGrid.className = 'market-grid';
     const rareCards = this._getExactRarityCards(items, 'rare');
+    const epicCards = this._getExactRarityCards(items, 'epic');
+    const legendaryCards = this._getExactRarityCards(items, 'legendary');
     const mythCards = this._getExactRarityCards(items, 'myth');
 
     [
@@ -1344,10 +1346,35 @@ export class PhaseBView {
         count: 10,
         tickets: 1,
         have: rareCards.length,
+        btnId: 'btnForgeExchangeRare',
         titleVi: '10 RARE → +1 Vé Nâng Cấp',
         titleEn: '10 RARE → +1 Upgrade Ticket',
         descVi: 'Đổi nguyên tử 10 thẻ RARE lấy 1 Vé Nâng Cấp.',
         descEn: 'Atomically exchange 10 RARE cards for 1 Upgrade Ticket.'
+      },
+      {
+        id: 'epic_5_to_1',
+        rarity: 'epic',
+        count: 5,
+        tickets: 1,
+        have: epicCards.length,
+        btnId: 'btnForgeExchangeEpic',
+        titleVi: '5 EPIC → +1 Vé Nâng Cấp',
+        titleEn: '5 EPIC → +1 Upgrade Ticket',
+        descVi: 'Đổi nguyên tử 5 thẻ EPIC lấy 1 Vé Nâng Cấp.',
+        descEn: 'Atomically exchange 5 EPIC cards for 1 Upgrade Ticket.'
+      },
+      {
+        id: 'legendary_1_to_2',
+        rarity: 'legendary',
+        count: 1,
+        tickets: 2,
+        have: legendaryCards.length,
+        btnId: 'btnForgeExchangeLegendary',
+        titleVi: '1 LEGENDARY → +2 Vé Nâng Cấp',
+        titleEn: '1 LEGENDARY → +2 Upgrade Tickets',
+        descVi: 'Đổi nguyên tử 1 thẻ LEGENDARY lấy 2 Vé Nâng Cấp.',
+        descEn: 'Atomically exchange 1 LEGENDARY card for 2 Upgrade Tickets.'
       },
       {
         id: 'myth_1_to_10',
@@ -1355,6 +1382,7 @@ export class PhaseBView {
         count: 1,
         tickets: 10,
         have: mythCards.length,
+        btnId: 'btnForgeExchangeMyth',
         titleVi: '1 MYTHIC → +10 Vé Nâng Cấp',
         titleEn: '1 MYTHIC → +10 Upgrade Tickets',
         descVi: 'Đổi nguyên tử 1 thẻ MYTHIC lấy 10 Vé Nâng Cấp.',
@@ -1368,7 +1396,7 @@ export class PhaseBView {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = canEx ? 'btn sm' : 'btn ghost sm';
-      btn.id = rec.id === 'rare_10_to_1' ? 'btnForgeExchangeRare' : 'btnForgeExchangeMyth';
+      btn.id = rec.btnId;
       btn.disabled = !canEx;
       btn.textContent = isVi ? '⚒️ Đổi vé ngay' : '⚒️ Exchange Now';
       btn.onclick = () => this._handleUpgradeTicketExchange(rec.id, rec.rarity, rec.count, rec.tickets);
@@ -1479,10 +1507,14 @@ export class PhaseBView {
   }
 
   _getExactRarityCards(items, rarity) {
-    const targets = rarity === 'myth' ? ['myth', 'mythic'] : ['rare'];
+    const target = String(rarity || '').trim().toLowerCase();
     return (Array.isArray(items) ? items : []).filter(it => {
-      const t = String((it && it.card && it.card.tier) || (it && it.rarity) || '').toLowerCase();
-      return targets.includes(t);
+      const raw = String((it && it.card && (it.card.tier || it.card.rarity)) || (it && it.rarity) || '').trim().toLowerCase();
+      if (target === 'myth') return raw === 'myth' || raw === 'mythic' || raw === 'limit';
+      if (target === 'legendary') return raw === 'legendary' || raw === 'legend';
+      if (target === 'epic') return raw === 'epic';
+      if (target === 'rare') return raw === 'rare' || raw === 'covert';
+      return raw === target;
     });
   }
 
